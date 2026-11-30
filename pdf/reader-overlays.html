@@ -2,10 +2,9 @@
 <input id="leftFile" type="file" accept="application/pdf,.pdf" hidden>
 <input id="rightFile" type="file" accept="application/pdf,.pdf" hidden>
 
-<div class="selection-tools" id="selectionTools" hidden>
-  <span class="selection-state" id="selectionState">已同步选中</span>
-  <button id="copySource">复制</button>
-  <button id="copyBilingual">复制双语</button>
+<div class="selection-tools" id="selectionTools" role="toolbar" aria-label="选中文字" hidden>
+  <button id="copySource" class="selection-primary">复制</button>
+  <button id="copyBilingual" hidden>复制双语</button>
 </div>
 
 <div class="drawer-backdrop" id="drawerBackdrop"></div>

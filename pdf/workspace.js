@@ -8,6 +8,7 @@ const workspacePrefs = { theme: 'system', readingMode: 'original', fileView: 'li
 if (!Array.isArray(workspacePrefs.starred)) workspacePrefs.starred = [];
 const readingModes = ['original', 'dark', 'invert', 'paper'];
 if (!readingModes.includes(workspacePrefs.readingMode)) workspacePrefs.readingMode = 'original';
+let tabDragHook = null;
 const workspace = { tabs: [], closed: [], active: null, section: 'recent', serial: 0, queue: Promise.resolve(), recent: [], views: [], renderToken: 0, busy: false, dragId: null };
 const paneLoad = Object.fromEntries(Object.entries(panes).map(([side, pane]) => [side, pane.loadFile.bind(pane)]));
 const documentKeys = ['file','docId','pdf','loadingTask','scale','layoutScale','zoomMode','currentPage','models','plane','baseSurfaceW','baseSurfaceH','planeOffsetX','canvasBytes','textCache','surfaceW','surfaceH'];
@@ -38,9 +39,9 @@ function renderWorkspaceTabs(focusId = null) {
     node.className = 'workspace-tab document-tab'; node.id = `tab-${tab.id}`; node.dataset.tabId = tab.id;
     node.setAttribute('role','tab'); node.setAttribute('aria-controls','readerPanel');
     node.setAttribute('aria-selected', String(workspace.active === tab.id));
-    node.tabIndex = workspace.active === tab.id ? 0 : -1; node.draggable = true;
+    node.tabIndex = workspace.active === tab.id ? 0 : -1;
     node.title = tabTitle(tab);
-    node.innerHTML = tab.loading ? '<i class="tab-loading" aria-hidden="true"></i>' : icon(tab.mode === 'compare' ? 'compare' : 'file');
+    node.innerHTML = icon(tab.mode === 'compare' ? 'compare' : 'file'); if (tab.loading) node.setAttribute('aria-busy','true');
     const label = document.createElement('span'); label.textContent = tabTitle(tab);
     const close = document.createElement('button'); close.className = 'tab-close'; close.dataset.closeTab = tab.id;
     close.setAttribute('aria-label', `关闭 ${tabTitle(tab)}`); close.title = '关闭标签（Alt + W）'; close.tabIndex = -1; close.innerHTML = icon('close');
@@ -56,6 +57,7 @@ function renderWorkspaceTabs(focusId = null) {
   syncPdfNavigator();
   if (focusId) (focusId === 'home' ? $('#homeTab') : document.getElementById(`tab-${focusId}`))?.focus({preventScroll:true});
   if (workspace.active) document.getElementById(`tab-${workspace.active}`)?.scrollIntoView({block:'nearest',inline:'nearest'});
+  tabDragHook?.();
 }
 function viewOf(pane) {
   return { scale: pane.scale, zoomMode: pane.zoomMode, currentPage: pane.currentPage, scrollTop: pane.viewer.scrollTop, scrollLeft: pane.viewer.scrollLeft, anchor:pane.getScrollAnchor(), viewportRevision: 2 };
@@ -157,9 +159,55 @@ async function showWorkspaceHome(section = workspace.section) {
   renderWorkspaceTabs(); saveWorkspaceTabs();
   await renderRecentFiles(); await evictWorkspaceCache();
 }
+// ── Paint holding (Chrome model) ───────────────────────────────────────────
+// Switching documents never shows an empty or half-sharp reading area: the current screen is frozen — DOM clone
+// plus the pixels of every visible canvas — and replaced in a single frame once the next document's visible pages
+// have real bitmaps. The tab strip itself switches immediately.
+let paintHold=null;
+function holdPaint(){
+  if(paintHold){paintHold.started=performance.now();return}
+  const body=$('.workspace-body'),r=body.getBoundingClientRect();if(!r.width||!r.height)return;
+  const frame=body.cloneNode(true);
+  for(const layer of frame.querySelectorAll('.textLayer'))layer.replaceChildren();
+  const cover=document.createElement('div');cover.className=document.documentElement.classList.contains('restoring')?'paint-hold boot':'paint-hold';cover.inert=true;cover.setAttribute('aria-hidden','true');
+  Object.assign(cover.style,{left:`${r.left}px`,top:`${r.top}px`,width:`${r.width}px`,height:`${r.height}px`});
+  cover.append(frame);document.body.append(cover);
+  const from=[...body.querySelectorAll('canvas')],to=[...frame.querySelectorAll('canvas')];
+  from.forEach((canvas,i)=>{
+    const copy=to[i];if(!copy||canvas.width<2)return;
+    const b=canvas.getBoundingClientRect();if(b.bottom<r.top||b.top>r.bottom||b.right<r.left||b.left>r.right)return;
+    copy.width=canvas.width;copy.height=canvas.height;copy.getContext('2d',{alpha:false}).drawImage(canvas,0,0);
+  });
+  const scrollers=s=>[...body.querySelectorAll(s)],clones=s=>[...frame.querySelectorAll(s)];
+  for(const sel of ['.home-panel','.viewer','.sidebar-scroll','.recent-files']){
+    const a=scrollers(sel),b=clones(sel);a.forEach((el,i)=>{if(b[i]){b[i].scrollTop=el.scrollTop;b[i].scrollLeft=el.scrollLeft}});
+  }
+  paintHold={cover,started:performance.now(),frame:0};
+}
+function readerSettled(){
+  if(document.body.dataset.view!=='reader')return true;
+  if($('#readerPanel').classList.contains('tab-preparing'))return false;
+  for(const side of ['left','right']){
+    const pane=panes[side];if(pane.paneEl.hidden||!pane.pdf)continue;
+    if(pane.documentOpening)return false;
+    if(pane.modelsInViewport(0).some(model=>!(model.renderedScale>0)||model.canvas?.width<2))return false;
+  }
+  return true;
+}
+function releasePaintHold(){
+  if(!paintHold||paintHold.frame)return;
+  const tick=()=>{
+    if(!paintHold)return;
+    // Never freeze longer than a moment: a slow document shows its own progress after 1.2 s.
+    if(readerSettled()||performance.now()-paintHold.started>1200){paintHold.cover.remove();paintHold=null;return}
+    paintHold.frame=requestAnimationFrame(tick);
+  };
+  paintHold.frame=requestAnimationFrame(tick);
+}
 async function activateWorkspaceTab(id, { focus = false } = {}) {
   if (workspace.active === id) return;
   const tab = workspace.tabs.find(item => item.id === id); if (!tab) return;
+  holdPaint();
   parkCurrentTab(); workspace.active = id; tab.lastUsed = Date.now();
   document.body.dataset.view = 'reader'; $('#homePanel').hidden = true; $('#readerPanel').hidden = false;
   setLayout(tab.layout || (tab.mode === 'compare' ? 'dual' : 'left'),false);
@@ -170,7 +218,7 @@ async function activateWorkspaceTab(id, { focus = false } = {}) {
     if (snapshot?.pdf) restorePane(panes[side],snapshot);
     else if (tab.sources[side]) await loadTabSource(tab,side);
   }
-  refreshSessionHint(); renderWorkspaceTabs(); saveWorkspaceTabs(); await evictWorkspaceCache();
+  refreshSessionHint(); renderWorkspaceTabs(); saveWorkspaceTabs(); releasePaintHold(); await evictWorkspaceCache();
 }
 function createWorkspaceTab(mode = 'single') {
   const tab = { id:`w${Date.now().toString(36)}${++workspace.serial}`, mode, sources:{}, snapshots:{}, readingMode:workspacePrefs.readingMode, layout:mode === 'compare' ? 'dual' : 'left', lastUsed:Date.now(), loading:false };
@@ -203,7 +251,7 @@ async function cacheRecentMetadata(source, side) {
     await dbPutDoc(rec);
   } catch { /* Saving a thumbnail is optional, opening the PDF is not. */ }
 }
-async function openWorkspaceFiles(files, { compare = false, targetSide = null } = {}) {
+async function openWorkspaceFiles(files, { compare = false, targetSide = null, forceSide = false, inPlace = false, insertAt = null } = {}) {
   const valid = Array.from(files).filter(file => /\.pdf$/i.test(file.name) || file.type === 'application/pdf');
   if (!valid.length) { toast('请选择 PDF 格式的文件。',true); return; }
   for (let index=0;index<valid.length;index++) {
@@ -212,20 +260,23 @@ async function openWorkspaceFiles(files, { compare = false, targetSide = null } 
     const docId = await makeDocId(file);
     let tab = activeWorkspaceTab();
     let side = targetSide || 'left';
-    const fillCompare = tab && targetSide && (tab.mode === 'compare' || appState.layout === 'dual');
+    const fillCompare = tab && targetSide && (forceSide || tab.mode === 'compare' || appState.layout === 'dual');
     if (fillCompare) {
-      tab.mode = 'compare';
+      if (!inPlace) tab.mode = 'compare';
       if (panes[side].file) await panes[side].destroyDocument();
     } else {
       const existing = workspace.tabs.find(item => item.mode === 'single' && item.sources.left?.docId === docId);
       if (existing && !compare) { await activateWorkspaceTab(existing.id); continue; }
       tab = createWorkspaceTab(compare ? 'compare' : 'single');
+      if (insertAt !== null) { workspace.tabs.pop(); workspace.tabs.splice(Math.min(insertAt++,workspace.tabs.length),0,tab); }
       await activateWorkspaceTab(tab.id);
       side = 'left';
     }
     let savedView = await dbGetView(docId,side).catch(() => null);
     if (!savedView && side === 'left') savedView = await dbGetView(docId,'right').catch(() => null);
     tab.sources[side] = {file,docId,view:savedView};
+    // A hidden pane never paints its first screen, so show both panes before loading.
+    if (fillCompare && !inPlace && appState.layout !== 'dual') { tab.layout = 'dual'; setLayout('dual',false); }
     await loadTabSource(tab,side,true);
     if (!tab.sources.left && !tab.sources.right && tab.mode === 'single') {
       await closeWorkspaceTab(tab.id); continue;
@@ -279,8 +330,10 @@ async function renderRecentFiles() {
     if (token !== workspace.renderToken) return;
     workspace.recent = docs; workspace.views = views || [];
     paintRecentFiles();
+    const list=$('#recentFiles');list.classList.remove('pending');list.removeAttribute('aria-busy');
   } catch {
     if (token !== workspace.renderToken) return;
+    $('#recentFiles').classList.remove('pending');
     $('#recentFiles').innerHTML = `<div class="files-empty"><span class="empty-file-icon">${icon('folder')}</span><h3>文件历史暂时不可用</h3><p>你仍可打开 PDF 阅读。请检查浏览器是否允许本站保存本地数据。</p><button class="text-button" data-action="open">打开 PDF ${icon('arrow')}</button></div>`;
   }
 }
@@ -403,7 +456,6 @@ function createReaderActions() {
   download.onclick=()=>{const pane=panes[appState.activeSide];if(!pane.file){toast('请先打开一份 PDF。');return}const url=URL.createObjectURL(pane.file),link=document.createElement('a');link.href=url;link.download=pane.file.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),30000)};
   const images=document.createElement('button');images.id='pdfImageExportBtn';images.title='将当前 PDF 转为高清图片';images.setAttribute('aria-label','PDF 转图片');images.innerHTML=icon('image')+'<span class="button-label">转图片</span>';images.onclick=openImageExport;
   actions.prepend(mode,images,settings,download);
-  const status=document.createElement('span'); status.className='reader-status-bar'; status.textContent='本地处理 · 自动保存阅读进度'; $('#readerPanel').append(status);
 }
 createReaderActions();
 initImageExport();
@@ -444,6 +496,13 @@ for(const dialog of document.querySelectorAll('.app-dialog'))dialog.addEventList
 for(const button of document.querySelectorAll('[data-theme-choice]'))button.onclick=()=>applyWorkspaceTheme(button.dataset.themeChoice);
 for(const button of document.querySelectorAll('button[data-reading-mode]'))button.onclick=()=>applyReadingMode(button.dataset.readingMode);
 
+// Warm the PDF engine before it is needed: in idle time on unmetered connections, and on any intent to open a file.
+let pdfEngineWarm=null;
+function warmPdfEngine(){
+  pdfEngineWarm||=getPdfEngine().then(()=>fetch(pdfAssetBase+'build/pdf.worker.min.mjs',{priority:'low'})).catch(()=>{pdfEngineWarm=null});
+}
+{const net=navigator.connection;if(!(net&&(net.saveData||/2g/.test(net.effectiveType||''))))(window.requestIdleCallback||(fn=>setTimeout(fn,1500)))(warmPdfEngine,{timeout:5000})}
+filePicker.addEventListener('click',warmPdfEngine);
 filePicker.onchange=event=>{const files=Array.from(event.target.files||[]);event.target.value='';if(files.length)enqueueWorkspace(()=>openWorkspaceFiles(files))};
 $('#leftFile').multiple=true; $('#rightFile').multiple=true;
 for(const side of ['left','right']){
@@ -481,10 +540,6 @@ $('#tabList').addEventListener('keydown',event=>{
   }else if((event.key==='Enter'||event.key===' ')&&event.target.dataset.tabId){event.preventDefault();enqueueWorkspace(()=>activateWorkspaceTab(event.target.dataset.tabId))}
   else if(event.key==='Delete'&&event.target.dataset.tabId){event.preventDefault();enqueueWorkspace(()=>closeWorkspaceTab(event.target.dataset.tabId))}
 });
-$('#tabList').addEventListener('dragstart',event=>{const tab=event.target.closest('[data-tab-id]');if(!tab)return;workspace.dragId=tab.dataset.tabId;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('application/x-dualpdf-tab',workspace.dragId)});
-$('#tabList').addEventListener('dragover',event=>{if(workspace.dragId)event.preventDefault()});
-$('#tabList').addEventListener('drop',event=>{if(!workspace.dragId)return;event.preventDefault();event.stopPropagation();const target=event.target.closest('[data-tab-id]');if(target&&target.dataset.tabId!==workspace.dragId){const from=workspace.tabs.findIndex(tab=>tab.id===workspace.dragId),to=workspace.tabs.findIndex(tab=>tab.id===target.dataset.tabId);const [tab]=workspace.tabs.splice(from,1);workspace.tabs.splice(to,0,tab);renderWorkspaceTabs();saveWorkspaceTabs()}workspace.dragId=null});
-$('#tabList').addEventListener('dragend',()=>workspace.dragId=null);
 $('#tabList').addEventListener('wheel',event=>{const list=event.currentTarget;if(list.scrollWidth>list.clientWidth&&Math.abs(event.deltaY)>Math.abs(event.deltaX)){event.preventDefault();list.scrollLeft+=event.deltaY;}},{passive:false});
 function setupTabContextMenu(){
   const menu=document.createElement('div');menu.id='tabContextMenu';menu.className='tab-context-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label','标签页操作');menu.hidden=true;$('.app').append(menu);
@@ -512,17 +567,194 @@ setupTabContextMenu();
 for(const select of document.querySelectorAll('select'))select._customControl=enhanceWorkspaceSelect(select);
 
 let fileDragDepth=0;
-document.addEventListener('dragenter',event=>{if(!Array.from(event.dataTransfer.types).includes('Files'))return;event.preventDefault();fileDragDepth++;$('#dropOverlay').hidden=false},true);
-document.addEventListener('dragover',event=>{if(Array.from(event.dataTransfer.types).includes('Files')){event.preventDefault();event.dataTransfer.dropEffect='copy'}},true);
-document.addEventListener('dragleave',()=>{fileDragDepth=Math.max(0,fileDragDepth-1);if(!fileDragDepth)$('#dropOverlay').hidden=true},true);
+const hasDraggedFiles=event=>Array.from(event.dataTransfer?.types||[]).includes('Files');
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const TAB_EASE='cubic-bezier(.2,.8,.2,1)',TAB_MS=200,SLOT_HYSTERESIS=14,TAB_SWAP_SLACK=4;
+// File drags target the real UI: over the tab strip a Chrome-style placeholder tab marks where new tabs land;
+// over the reader the left or right PDF pane itself is outlined and receives the file.
+// Slots are measured once without the placeholder, so inserting it can never move the boundary under the pointer.
+const fileDrag={slots:null,index:null,frame:0,point:null,count:1};
+function measureTabSlots(){
+  const list=$('#tabList'),origin=list.getBoundingClientRect().left-list.scrollLeft;
+  return [...list.querySelectorAll('.document-tab')].map(tab=>{const r=tab.getBoundingClientRect();return r.left-origin+r.width/2});
+}
+function tabSlotAt(x){
+  const list=$('#tabList');fileDrag.slots||=measureTabSlots();
+  const cx=x-(list.getBoundingClientRect().left-list.scrollLeft),slots=fileDrag.slots,prev=fileDrag.index;
+  let index=slots.findIndex(mid=>cx<mid);if(index<0)index=slots.length;
+  if(prev!==null&&index!==prev&&prev<=slots.length){const edge=index>prev?slots[index-1]:slots[index];if(Math.abs(cx-edge)<SLOT_HYSTERESIS)index=prev}
+  return index;
+}
+function fileDropTarget(x,y){
+  const header=$('.window-bar').getBoundingClientRect();
+  const reader=document.body.dataset.view==='reader'&&activeWorkspaceTab();
+  if(!reader||y<=header.bottom)return {zone:'tab',index:y<=header.bottom?tabSlotAt(x):(fileDrag.index??fileDrag.slots?.length??$('#tabList').querySelectorAll('.document-tab').length)};
+  // The target outline hugs the reading area (viewer) itself. Dual: whichever pane holds the pointer (panes stack on
+  // portrait phones). Single: the visible viewer split into the half that opens left or right.
+  let left,right,side;
+  if(appState.layout==='dual'){
+    left=$('#leftViewer').getBoundingClientRect();right=$('#rightViewer').getBoundingClientRect();
+    const inside=r=>x>=r.left&&x<=r.right&&y>=r.top&&y<=r.bottom,dist=r=>Math.hypot(Math.max(r.left-x,0,x-r.right),Math.max(r.top-y,0,y-r.bottom));
+    side=inside(left)?'left':inside(right)?'right':dist(left)<=dist(right)?'left':'right';
+  }else{
+    // Single view has one target: the visible document, replaced in place.
+    side=appState.layout==='right'?'right':'left';
+    const v=$(side==='right'?'#rightViewer':'#leftViewer').getBoundingClientRect();
+    return {zone:side,inPlace:true,rect:{left:v.left,top:v.top,width:v.width,height:v.height}};
+  }
+  const rect=side==='left'?left:right;
+  return {zone:side,rect:{left:rect.left,top:rect.top,width:rect.width,height:rect.height}};
+}
+// FLIP: record where tabs are, mutate the strip, then glide every tab from its old spot to its new one.
+function flipTabStrip(mutate,{enter=null,skip=null}={}){
+  const list=$('#tabList'),still=reducedMotion.matches;
+  const before=still?null:new Map([...list.children].map(node=>[node,node.getBoundingClientRect().left]));
+  if(before)for(const node of before.keys())for(const anim of node.getAnimations())if(anim.id==='tab-flip')anim.cancel();
+  mutate();
+  if(still)return;
+  // An entering placeholder grows from zero width, so layout itself slides its neighbours — no extra transform.
+  if(enter){enter.animate([{maxWidth:'0px',minWidth:'0px',paddingLeft:'0px',paddingRight:'0px',opacity:0},{maxWidth:'224px',opacity:1}],{duration:TAB_MS,easing:TAB_EASE,id:'tab-flip'});return}
+  for(const node of list.children){
+    if(node===skip||!before.has(node))continue;
+    const dx=before.get(node)-node.getBoundingClientRect().left;
+    if(Math.abs(dx)>.5)node.animate([{transform:`translateX(${dx}px)`},{transform:'none'}],{duration:TAB_MS,easing:TAB_EASE,id:'tab-flip'});
+  }
+}
+function placeTabGhost(index,count){
+  const list=$('#tabList');let ghost=$('#tabDropGhost');
+  if(!ghost){ghost=document.createElement('div');ghost.id='tabDropGhost';ghost.className='workspace-tab drop-ghost';ghost.setAttribute('aria-hidden','true');ghost.innerHTML=icon('plus')+'<span></span>'}
+  const label=count>1?`${count} 个新标签`:'新标签';if(ghost.lastChild.textContent!==label)ghost.lastChild.textContent=label;
+  const before=[...list.querySelectorAll('.document-tab')][index]||null;
+  fileDrag.index=index;
+  if(ghost.parentNode===list&&ghost.nextElementSibling===before)return;
+  const fresh=ghost.parentNode!==list;
+  flipTabStrip(()=>list.insertBefore(ghost,before),{enter:fresh?ghost:null});
+}
+function removeTabGhost(){const ghost=$('#tabDropGhost');if(ghost)flipTabStrip(()=>ghost.remove());fileDrag.index=null}
+function clearFileDropHints(){$('#paneDropHint').hidden=true;removeTabGhost();fileDrag.slots=null;cancelAnimationFrame(fileDrag.frame);fileDrag.frame=0}
+function paintFileDrop(){
+  fileDrag.frame=0;if(!fileDrag.point)return;
+  const target=fileDropTarget(fileDrag.point.x,fileDrag.point.y),hint=$('#paneDropHint');
+  if(target.zone==='tab'){hint.hidden=true;placeTabGhost(target.index,fileDrag.count);return}
+  removeTabGhost();
+  const label=target.inPlace?'在此打开':target.zone==='left'?'在左侧打开':'在右侧打开',b=hint.querySelector('b');if(b.textContent!==label)b.textContent=label;
+  Object.assign(hint.style,{left:`${target.rect.left}px`,top:`${target.rect.top}px`,width:`${target.rect.width}px`,height:`${target.rect.height}px`});
+  hint.hidden=false;
+}
+// dragover fires continuously even when the pointer rests; coalesce to one paint per frame and skip unchanged points.
+function queueFileDrop(event){
+  const p=fileDrag.point;if(p&&p.x===event.clientX&&p.y===event.clientY&&fileDrag.frame===0&&event.type==='dragover')return;
+  fileDrag.point={x:event.clientX,y:event.clientY};fileDrag.count=event.dataTransfer.items?.length||fileDrag.count||1;
+  if(!fileDrag.frame)fileDrag.frame=requestAnimationFrame(paintFileDrop);
+}
+function hideFileDrop(){fileDragDepth=0;fileDrag.point=null;clearFileDropHints()}
+document.addEventListener('dragenter',event=>{if(!hasDraggedFiles(event))return;event.preventDefault();fileDragDepth++;warmPdfEngine();queueFileDrop(event)},true);
+document.addEventListener('dragover',event=>{if(hasDraggedFiles(event)){event.preventDefault();event.dataTransfer.dropEffect='copy';queueFileDrop(event)}},true);
+document.addEventListener('dragleave',event=>{if(!hasDraggedFiles(event))return;fileDragDepth=Math.max(0,fileDragDepth-1);if(!fileDragDepth){fileDrag.point=null;clearFileDropHints()}},true);
 document.addEventListener('drop',event=>{
-  if(!Array.from(event.dataTransfer.types).includes('Files'))return;
-  event.preventDefault();event.stopImmediatePropagation();fileDragDepth=0;$('#dropOverlay').hidden=true;
-  const side=event.target.closest('[data-side]')?.dataset.side;
+  if(!hasDraggedFiles(event))return;
+  event.preventDefault();event.stopImmediatePropagation();
+  // Land exactly where the placeholder is shown, not where a fresh hit-test would put it.
+  const shown=$('#tabDropGhost')?{zone:'tab',index:fileDrag.index}:null;
+  const target=shown||fileDropTarget(event.clientX,event.clientY);
   const files=Array.from(event.dataTransfer.files);
-  enqueueWorkspace(()=>openWorkspaceFiles(files,{targetSide:activeWorkspaceTab()?.mode==='compare'||appState.layout==='dual'?side:null}));
+  fileDragDepth=0;fileDrag.point=null;$('#paneDropHint').hidden=true;$('#tabDropGhost')?.remove();fileDrag.index=null;fileDrag.slots=null;
+  if(target.zone==='tab'){
+    enqueueWorkspace(()=>openWorkspaceFiles(files,{insertAt:target.index}));
+    return;
+  }
+  enqueueWorkspace(async()=>{
+    await openWorkspaceFiles(files.slice(0,1),{targetSide:target.zone,forceSide:true,inPlace:!!target.inPlace});
+    if(files.length>1)await openWorkspaceFiles(files.slice(1));
+  });
 },true);
-window.addEventListener('blur',()=>{fileDragDepth=0;$('#dropOverlay').hidden=true});
+window.addEventListener('blur',hideFileDrop);
+// ── Tab reordering · Chrome model ──────────────────────────────────────────
+// The grabbed tab follows the pointer; once its leading edge passes a neighbour's midpoint the DOM order swaps and the
+// neighbour glides into the freed slot (same FLIP motion as the file placeholder). Layout positions come from
+// offsetLeft, which ignores in-flight transforms, so a resting pointer can never cause back-and-forth swaps.
+const tabDrag={id:null,node:null,pointer:null,type:'',startX:0,grab:0,x:0,active:false,frame:0,holdTimer:0,justDragged:false};
+const tabContentX=clientX=>{const list=$('#tabList'),r=list.getBoundingClientRect();return clientX-r.left-list.clientLeft+list.scrollLeft};
+// Activation re-renders the strip, so the grabbed tab is always re-resolved by id and the model order follows the DOM.
+function dragNode(){
+  if(tabDrag.node?.isConnected)return tabDrag.node;
+  tabDrag.node=tabDrag.id?document.getElementById(`tab-${tabDrag.id}`):null;
+  if(tabDrag.node&&tabDrag.active)tabDrag.node.classList.add('dragging');
+  return tabDrag.node;
+}
+function syncTabOrderFromStrip(){
+  const order=[...$('#tabList').querySelectorAll('.document-tab')].map(n=>n.dataset.tabId);
+  workspace.tabs.sort((a,b)=>order.indexOf(a.id)-order.indexOf(b.id));
+}
+// Chrome: pressing a background tab selects it immediately, before any drag.
+function selectPressedTab(id){if(workspace.active!==id)enqueueWorkspace(()=>activateWorkspaceTab(id))}
+tabDragHook=()=>{if(tabDrag.active&&!tabDrag.frame)tabDrag.frame=requestAnimationFrame(layoutTabDrag)};
+function beginTabDrag(){
+  const node=dragNode();if(!node)return endTabDrag(false);
+  tabDrag.active=true;tabDrag.grab=tabContentX(tabDrag.startX)-node.offsetLeft;
+  node.classList.add('dragging');document.body.classList.add('tab-dragging');
+  for(const anim of node.getAnimations())anim.cancel();
+}
+function layoutTabDrag(){
+  tabDrag.frame=0;if(!tabDrag.active)return;
+  const node=dragNode(),list=$('#tabList');if(!node)return endTabDrag(false);
+  const tabs=[...list.querySelectorAll('.document-tab')],home=$('#homeTab'),last=tabs.at(-1);
+  const min=home.offsetLeft+home.offsetWidth,max=last.offsetLeft+last.offsetWidth-node.offsetWidth;
+  const left=clamp(tabContentX(tabDrag.x)-tabDrag.grab,min,Math.max(min,max));
+  let moved=true,swapped=false;
+  while(moved){
+    moved=false;
+    const next=node.nextElementSibling?.classList.contains('document-tab')?node.nextElementSibling:null;
+    const prev=node.previousElementSibling?.classList.contains('document-tab')?node.previousElementSibling:null;
+    // Swap once the leading edge passes a neighbour's midpoint, so neighbours make room at half overlap.
+    if(next&&left+node.offsetWidth>next.offsetLeft+next.offsetWidth/2+TAB_SWAP_SLACK){flipTabStrip(()=>next.after(node),{skip:node});moved=swapped=true}
+    else if(prev&&left<prev.offsetLeft+prev.offsetWidth/2-TAB_SWAP_SLACK){flipTabStrip(()=>prev.before(node),{skip:node});moved=swapped=true}
+  }
+  if(swapped)syncTabOrderFromStrip();
+  node.style.transform=`translateX(${left-node.offsetLeft}px)`;
+  const r=list.getBoundingClientRect(),edge=tabDrag.x<r.left+28?-1:tabDrag.x>r.right-28?1:0;
+  if(edge&&list.scrollWidth>list.clientWidth){list.scrollLeft+=edge*8;tabDrag.frame=requestAnimationFrame(layoutTabDrag)}
+}
+function endTabDrag(commit=true){
+  clearTimeout(tabDrag.holdTimer);cancelAnimationFrame(tabDrag.frame);tabDrag.frame=0;
+  const wasActive=tabDrag.active,node=wasActive?dragNode():null;
+  Object.assign(tabDrag,{id:null,node:null,pointer:null,active:false});
+  document.body.classList.remove('tab-dragging');
+  if(!wasActive)return;
+  tabDrag.justDragged=true;setTimeout(()=>tabDrag.justDragged=false,0);
+  if(!node)return;
+  const from=node.style.transform;node.style.transform='';
+  const settle=()=>{node.classList.remove('dragging');if(commit){syncTabOrderFromStrip();saveWorkspaceTabs()}};
+  if(from&&from!=='translateX(0px)'&&!reducedMotion.matches)node.animate([{transform:from},{transform:'none'}],{duration:TAB_MS,easing:TAB_EASE}).finished.then(settle,settle);
+  else settle();
+}
+$('#tabList').addEventListener('pointerdown',event=>{
+  const node=event.target.closest('.document-tab');
+  if(!node||event.button!==0||event.target.closest('.tab-close')||tabDrag.id)return;
+  Object.assign(tabDrag,{id:node.dataset.tabId,node,pointer:event.pointerId,type:event.pointerType,startX:event.clientX,x:event.clientX,active:false});
+  const id=node.dataset.tabId;
+  if(event.pointerType==='touch'){
+    // Touch: a swipe still scrolls the strip; holding selects the tab and picks it up.
+    tabDrag.holdTimer=setTimeout(()=>{if(tabDrag.id===id){selectPressedTab(id);beginTabDrag();navigator.vibrate?.(8)}},320);
+  }else selectPressedTab(id);
+});
+document.addEventListener('pointermove',event=>{
+  if(!tabDrag.id||event.pointerId!==tabDrag.pointer)return;
+  tabDrag.x=event.clientX;
+  if(!tabDrag.active){
+    if(Math.abs(event.clientX-tabDrag.startX)<6)return;
+    if(tabDrag.type==='touch'){clearTimeout(tabDrag.holdTimer);Object.assign(tabDrag,{id:null,node:null,pointer:null});return}
+    beginTabDrag();
+  }
+  if(!tabDrag.frame)tabDrag.frame=requestAnimationFrame(layoutTabDrag);
+});
+document.addEventListener('pointerup',event=>{if(event.pointerId===tabDrag.pointer)endTabDrag(true)});
+document.addEventListener('pointercancel',event=>{if(event.pointerId===tabDrag.pointer)endTabDrag(true)});
+$('#tabList').addEventListener('touchmove',event=>{if(tabDrag.active)event.preventDefault()},{passive:false});
+$('#tabList').addEventListener('click',event=>{if(tabDrag.justDragged){event.stopImmediatePropagation();event.preventDefault()}},true);
+$('#tabList').addEventListener('dragstart',event=>{if(event.target.closest?.('.document-tab'))event.preventDefault()});
+window.addEventListener('blur',()=>endTabDrag(true));
+
 document.addEventListener('keydown',event=>{
   if(document.querySelector('dialog[open]'))return;
   const editable=['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName)||event.target.isContentEditable;
@@ -549,4 +781,5 @@ function persistWorkspaceViews(){
 window.addEventListener('pagehide',persistWorkspaceViews);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')persistWorkspaceViews()});
 // Restore the selected tab and tab order. Only the foreground PDF is parsed at startup.
-enqueueWorkspace(async()=>{const saved=await restoreWorkspaceTabList();if(saved?.active&&workspace.tabs.some(tab=>tab.id===saved.active))await activateWorkspaceTab(saved.active);else await showWorkspaceHome(['recent','all','starred'].includes(saved?.section)?saved.section:'recent')});
+{const boot=document.documentElement,endBoot=()=>boot.classList.remove('restoring');setTimeout(endBoot,4000);if(boot.classList.contains('restoring'))warmPdfEngine();
+enqueueWorkspace(async()=>{const saved=await restoreWorkspaceTabList();if(saved?.active&&workspace.tabs.some(tab=>tab.id===saved.active)){await activateWorkspaceTab(saved.active);endBoot()}else{endBoot();await showWorkspaceHome(['recent','all','starred'].includes(saved?.section)?saved.section:'recent')}})}

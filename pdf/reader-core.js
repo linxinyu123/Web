@@ -292,17 +292,11 @@ class PdfPane {
   }
 
   installDrop() {
-    let depth = 0;
-    this.viewer.addEventListener("dragenter", e => { e.preventDefault(); depth++; this.viewer.classList.add("drag-over") });
+    // The workspace owns drag feedback (one outline on the target pane); this only keeps the pane a valid drop zone.
+    this.viewer.addEventListener("dragenter", e => e.preventDefault());
     this.viewer.addEventListener("dragover", e => e.preventDefault());
-    this.viewer.addEventListener("dragleave", () => {
-      depth = Math.max(0, depth - 1);
-      if (!depth) this.viewer.classList.remove("drag-over");
-    });
     this.viewer.addEventListener("drop", e => {
       e.preventDefault();
-      depth = 0;
-      this.viewer.classList.remove("drag-over");
       const f = [...e.dataTransfer.files].find(x => x.type === "application/pdf" || /\.pdf$/i.test(x.name));
       if (f) this.loadFile(f);
     });
@@ -774,7 +768,7 @@ class PdfPane {
         staged.className = "pdf-bitmap";
         staged.width = Math.max(1, Math.ceil(viewport.width));
         staged.height = Math.max(1, Math.ceil(viewport.height));
-        const ctx = staged.getContext("2d", { alpha: false, desynchronized: true });
+        const ctx = staged.getContext("2d", { alpha: false }); // not desynchronized: a fresh low-latency canvas can present one blank frame
 
         const renderTask = page.render({
           canvasContext: ctx,
@@ -905,6 +899,7 @@ class PdfPane {
 
       if (!valid()) { layer.cancel(); return; }
 
+      if (typeof registerTextLayer === "function") registerTextLayer(staged);
       model.textLayerEl.replaceWith(staged);
       try { model.textLayer?.cancel?.() } catch {}
       model.textLayerEl = staged;
@@ -948,8 +943,11 @@ class PdfPane {
   pruneTextLayers() {
     if (this.textModels.size <= CFG.TEXT_DOM_PAGES) return;
     const selection = document.getSelection();
+    // A page anywhere inside a live selection stays, not just its ends — otherwise copying a long range loses text.
+    const selected = el => !!selection && (el.contains?.(selection.anchorNode) || el.contains?.(selection.focusNode) ||
+      (() => { try { return !!(selection.rangeCount && selection.containsNode?.(el, true)); } catch { return false; } })());
     const candidates = [...this.textModels].filter(model => !this.modelIntersectsViewport(model,this.viewportH) &&
-      !model.textRendering && !model.textLayerEl.contains(selection?.anchorNode) && !model.textLayerEl.contains(selection?.focusNode))
+      !model.textRendering && !selected(model.textLayerEl))
       .sort((a,b)=>(a.textLastUsed||0)-(b.textLastUsed||0));
     // Bounded DOM detach work per idle turn. Search rebuilds a layer on demand.
     for (const model of candidates.slice(0,2)) {
@@ -1457,9 +1455,12 @@ document.addEventListener("keyup", e => {
 window.addEventListener("blur", () => { appState.spaceDown = false; appState.ctrlDown = false; updatePanCursor() });
 
 const main = $("#main"), divider = $("#divider"); let resizing = false, splitRaf = 0, pendingSplitRatio = appState.splitRatio;
+// Portrait phones stack the two documents top/bottom; the same ratio drives rows instead of columns (see design-system.css).
+const stackedSplit = matchMedia("(max-width:640px) and (orientation:portrait)");
+function syncSplitOrientation(){divider.setAttribute("aria-orientation",stackedSplit.matches?"horizontal":"vertical");if(appState.layout==="dual")requestAnimationFrame(()=>Object.values(panes).forEach(p=>!p.paneEl.hidden&&p.onResize()))}
 function applySplitRatio(ratio) {
   ratio = clamp(Number(ratio)||.5, .10, .90); appState.splitRatio = ratio;
-  main.style.gridTemplateColumns = `minmax(0,${ratio}fr) var(--divider-w) minmax(0,${1-ratio}fr)`;
+  main.style.setProperty("--split-a", `${ratio}fr`); main.style.setProperty("--split-b", `${1-ratio}fr`);
   divider.setAttribute("aria-valuenow", Math.round(ratio*100));
 }
 function setLayout(mode, save=true) {
@@ -1471,23 +1472,22 @@ function setLayout(mode, save=true) {
   }
   if(appState.layout!=="dual") appState.activeSide=appState.layout;
   document.querySelectorAll("button[data-layout]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.layout===appState.layout)));
-  document.querySelectorAll("[data-focus]").forEach(b=>b.textContent=appState.layout==="dual"?"展开 ↗":"恢复双栏 ↔");
+  document.querySelectorAll("[data-focus]").forEach(b=>{const dual=appState.layout==="dual",label=dual?"只看此文档":"恢复双栏";b.innerHTML=`<svg aria-hidden="true"><use href="#i-${dual?"expand":"compare"}"/></svg>`;b.title=label;b.setAttribute("aria-label",label)});
   requestAnimationFrame(()=>Object.values(panes).filter(p=>!p.paneEl.hidden).forEach(p=>p.onResize()));
   if(save) persistSettings();
 }
-applySplitRatio(appState.splitRatio);setLayout(appState.layout,false);
+applySplitRatio(appState.splitRatio);setLayout(appState.layout,false);syncSplitOrientation();stackedSplit.addEventListener("change",syncSplitOrientation);
 document.querySelectorAll("button[data-layout]").forEach(b=>b.onclick=()=>setLayout(b.dataset.layout));
 document.querySelectorAll("[data-focus]").forEach(b=>b.onclick=()=>setLayout(appState.layout==="dual"?b.dataset.focus:"dual"));
 divider.tabIndex=0;divider.setAttribute("aria-valuemin","10");divider.setAttribute("aria-valuemax","90");divider.title="拖到边缘收起一侧 · 双击居中 · 方向键调整";
 divider.addEventListener("dblclick",()=>{applySplitRatio(.5);setLayout("dual")});
-divider.addEventListener("keydown",e=>{if(e.key==="ArrowLeft"||e.key==="ArrowRight"){e.preventDefault();applySplitRatio(appState.splitRatio+(e.key==="ArrowLeft"?-.05:.05));persistSettings()}if(e.key==="Home"){applySplitRatio(.5);persistSettings()}});
+divider.addEventListener("keydown",e=>{if(["ArrowLeft","ArrowRight","ArrowUp","ArrowDown"].includes(e.key)){e.preventDefault();applySplitRatio(appState.splitRatio+(e.key==="ArrowLeft"||e.key==="ArrowUp"?-.05:.05));persistSettings()}if(e.key==="Home"){applySplitRatio(.5);persistSettings()}});
 divider.addEventListener("pointerdown",e=>{resizing=true;pendingSplitRatio=appState.splitRatio;divider.setPointerCapture(e.pointerId);document.body.style.userSelect="none"});
-divider.addEventListener("pointermove",e=>{if(!resizing)return;const r=main.getBoundingClientRect();pendingSplitRatio=(e.clientX-r.left)/r.width;if(!splitRaf)splitRaf=requestAnimationFrame(()=>{splitRaf=0;applySplitRatio(pendingSplitRatio)});divider.title=pendingSplitRatio<.10?"松手收起左侧":pendingSplitRatio>.90?"松手收起右侧":"拖到边缘收起一侧"});
+divider.addEventListener("pointermove",e=>{if(!resizing)return;const r=main.getBoundingClientRect();pendingSplitRatio=stackedSplit.matches?(e.clientY-r.top)/r.height:(e.clientX-r.left)/r.width;if(!splitRaf)splitRaf=requestAnimationFrame(()=>{splitRaf=0;applySplitRatio(pendingSplitRatio)});divider.title=pendingSplitRatio<.10?"松手收起左侧":pendingSplitRatio>.90?"松手收起右侧":"拖到边缘收起一侧"});
 function finishSplit(e){if(!resizing)return;resizing=false;if(splitRaf){cancelAnimationFrame(splitRaf);splitRaf=0}document.body.style.userSelect="";if(e.type!=="pointercancel" && (pendingSplitRatio<.10||pendingSplitRatio>.90)){const mode=pendingSplitRatio<.10?"right":"left";applySplitRatio(.5);setLayout(mode);toast("已切换单栏，点击顶部「双栏」恢复")}else{applySplitRatio(pendingSplitRatio);persistSettings()}Object.values(panes).forEach(p=>p.onResize())}
 divider.addEventListener("pointerup",finishSplit);divider.addEventListener("pointercancel",finishSplit);
 const ro = new ResizeObserver(entries=>{for(const entry of entries){const p=Object.values(panes).find(p=>p.viewer===entry.target);if(p&&!p.paneEl.hidden)p.onResize()}});Object.values(panes).forEach(p=>ro.observe(p.viewer));
 
-let selectionTimer = 0; document.addEventListener("selectionchange", () => { clearTimeout(selectionTimer); selectionTimer = setTimeout(handleSelectionChange, 70); });
 function normalizeText(s) { return (s || "").normalize("NFKC").toLocaleLowerCase().replace(/[\s\p{P}\p{S}]+/gu, ""); }
 function textSignals(s) { return new Set(((s || "").normalize("NFKC").match(/[A-Z]{2,}|\p{N}+(?:[.,:]\p{N}+)*/gu) || []).map(x => x.toLowerCase())); }
 function intersectsSafe(range, node) { try { return range.intersectsNode(node) } catch { return false } }
@@ -1503,28 +1503,28 @@ function exactSpanMatch(spans, sourceText) {
   const end = pos + needle.length; const hit = ranges.filter(r => r.end > pos && r.start < end).map(r => spans[r.i]);
   return hit.length ? hit : null;
 }
+// Layout-order match in O(n): one rect read per span, prefix sums for every candidate window.
 function geometrySpanMatch(sourceModel, selectedSpans, targetModel, targetSpans, sourceText) {
   if (!selectedSpans.length || !targetSpans.length) return [];
-  const srcAll = visibleTextSpans(sourceModel), srcPage = sourceModel.el.getBoundingClientRect(), targetPage = targetModel.el.getBoundingClientRect();
-  const idxs = selectedSpans.map(s => srcAll.indexOf(s)).filter(i => i >= 0).sort((a, b) => a - b);
+  const srcAll = visibleTextSpans(sourceModel), srcIndex = new Map(srcAll.map((span, i) => [span, i]));
+  const srcPage = sourceModel.el.getBoundingClientRect(), targetPage = targetModel.el.getBoundingClientRect();
+  const idxs = selectedSpans.map(s => srcIndex.get(s)).filter(i => i !== undefined).sort((a, b) => a - b);
   const start = idxs[0] ?? 0, end = idxs[idxs.length - 1] ?? start;
   const centerRatio = ((start + end) / 2) / Math.max(1, srcAll.length - 1);
   const selectedRects = selectedSpans.map(s => s.getBoundingClientRect()).filter(r => r.width || r.height);
   const yCenter = selectedRects.length ? selectedRects.reduce((a, r) => a + ((r.top + r.bottom) / 2 - srcPage.top) / Math.max(1, srcPage.height), 0) / selectedRects.length : .5;
   const xCenter = selectedRects.length ? selectedRects.reduce((a, r) => a + ((r.left + r.right) / 2 - srcPage.left) / Math.max(1, srcPage.width), 0) / selectedRects.length : .5;
-  const count = clamp(Math.round(Math.max(1, selectedSpans.length) * targetSpans.length / Math.max(1, srcAll.length)), 1, Math.min(48, targetSpans.length));
-  const predicted = Math.round(centerRatio * Math.max(0, targetSpans.length - 1));
-  const signals = textSignals(sourceText);
-  let best = { score: Infinity, start: clamp(predicted - Math.floor(count / 2), 0, Math.max(0, targetSpans.length - count)) };
-  const lo = Math.max(0, best.start - 34), hi = Math.min(Math.max(0, targetSpans.length - count), best.start + 34);
+  const n = targetSpans.length, count = clamp(Math.round(Math.max(1, selectedSpans.length) * n / Math.max(1, srcAll.length)), 1, Math.min(48, n));
+  const sumY = new Float64Array(n + 1), sumX = new Float64Array(n + 1), th = Math.max(1, targetPage.height), tw = Math.max(1, targetPage.width);
+  for (let i = 0; i < n; i++) { const r = targetSpans[i].getBoundingClientRect(); sumY[i + 1] = sumY[i] + ((r.top + r.bottom) / 2 - targetPage.top) / th; sumX[i + 1] = sumX[i] + ((r.left + r.right) / 2 - targetPage.left) / tw; }
+  const predicted = Math.round(centerRatio * Math.max(0, n - 1)), signals = textSignals(sourceText);
+  let best = { score: Infinity, start: clamp(predicted - Math.floor(count / 2), 0, Math.max(0, n - count)) };
+  const lo = Math.max(0, best.start - 34), hi = Math.min(Math.max(0, n - count), best.start + 34);
   for (let s = lo; s <= hi; s++) {
-    const group = targetSpans.slice(s, s + count), rects = group.map(x => x.getBoundingClientRect());
-    const gy = rects.reduce((a, r) => a + ((r.top + r.bottom) / 2 - targetPage.top) / Math.max(1, targetPage.height), 0) / rects.length;
-    const gx = rects.reduce((a, r) => a + ((r.left + r.right) / 2 - targetPage.left) / Math.max(1, targetPage.width), 0) / rects.length;
-    const gr = ((s + (s + count - 1)) / 2) / Math.max(1, targetSpans.length - 1);
+    const gy = (sumY[s + count] - sumY[s]) / count, gx = (sumX[s + count] - sumX[s]) / count, gr = (s + (count - 1) / 2) / Math.max(1, n - 1);
     let score = Math.abs(gr - centerRatio) * 1.05 + Math.abs(gy - yCenter) * 1.8 + Math.abs(gx - xCenter) * .18;
-    if (signals.size) {
-      const gs = textSignals(group.map(x => x.textContent).join(" "));
+    if (signals.size && score - .55 < best.score) {
+      const gs = textSignals(targetSpans.slice(s, s + count).map(x => x.textContent).join(" "));
       let overlap = 0; for (const t of signals) if (gs.has(t)) overlap++;
       score -= Math.min(.55, overlap * .18);
     }
@@ -1532,31 +1532,96 @@ function geometrySpanMatch(sourceModel, selectedSpans, targetModel, targetSpans,
   }
   return targetSpans.slice(best.start, best.start + count);
 }
+// ── Text selection ─────────────────────────────────────────────────────────
+// PDF.js text spans are absolutely positioned, so DOM order differs from visual order. When the pointer crosses
+// whitespace, the browser snaps the selection to an arbitrary span. Each layer carries an endOfContent anchor that
+// follows the selection focus (PDF.js viewer behaviour), so empty areas resolve to the current position instead.
+const textLayerAnchors = new Map();
+let selectionPointerDown = false, selectionPrevRange = null, selectionTimer = 0, selectionFrame = 0;
+const mirrorSelected = new Set();
+function registerTextLayer(layerEl) {
+  const end = document.createElement("div"); end.className = "endOfContent"; layerEl.append(end);
+  textLayerAnchors.set(layerEl, end);
+  layerEl.addEventListener("pointerdown", () => layerEl.classList.add("selecting"));
+}
+function resetTextAnchor(end, layerEl) {
+  if (!layerEl.isConnected) { textLayerAnchors.delete(layerEl); return; }
+  if (end.parentNode !== layerEl || end.nextSibling) layerEl.append(end);
+  end.style.width = ""; end.style.height = ""; layerEl.classList.remove("selecting");
+}
+function resetTextAnchors() { for (const [layerEl, end] of textLayerAnchors) resetTextAnchor(end, layerEl); }
+function anchorSelection(sel) {
+  if (!sel.rangeCount) { resetTextAnchors(); selectionPrevRange = null; return; }
+  const range = sel.getRangeAt(0);
+  for (const [layerEl, end] of textLayerAnchors) {
+    if (!layerEl.isConnected) { textLayerAnchors.delete(layerEl); continue; }
+    if (intersectsSafe(range, layerEl)) layerEl.classList.add("selecting"); else resetTextAnchor(end, layerEl);
+  }
+  const modifyStart = selectionPrevRange && (range.compareBoundaryPoints(Range.END_TO_END, selectionPrevRange) === 0 || range.compareBoundaryPoints(Range.START_TO_END, selectionPrevRange) === 0);
+  let anchor = modifyStart ? range.startContainer : range.endContainer;
+  if (anchor.nodeType === Node.TEXT_NODE) anchor = anchor.parentNode;
+  if (!modifyStart && range.endOffset === 0) {
+    try { do { while (!anchor.previousSibling) anchor = anchor.parentNode; anchor = anchor.previousSibling; } while (!anchor.childNodes.length); } catch { anchor = null; }
+  }
+  const layerEl = anchor?.parentElement?.closest(".textLayer"), end = textLayerAnchors.get(layerEl);
+  if (end && anchor.parentElement) {
+    end.style.width = layerEl.style.width; end.style.height = layerEl.style.height;
+    anchor.parentElement.insertBefore(end, modifyStart ? anchor : anchor.nextSibling);
+  }
+  selectionPrevRange = range.cloneRange();
+}
+document.addEventListener("pointerdown", e => { selectionPointerDown = true; if (!e.target.closest?.("#selectionTools")) hideSelectionTools(); }, true);
+document.addEventListener("pointerup", () => { selectionPointerDown = false; resetTextAnchors(); queueSelectionSettle(0); }, true);
+document.addEventListener("pointercancel", () => { selectionPointerDown = false; resetTextAnchors(); }, true);
+window.addEventListener("blur", () => { selectionPointerDown = false; resetTextAnchors(); });
+document.addEventListener("keyup", () => { if (!selectionPointerDown) resetTextAnchors(); });
+document.addEventListener("selectionchange", () => {
+  const sel = document.getSelection(); if (!sel) return;
+  anchorSelection(sel);
+  if (sel.isCollapsed) { clearMirrorSelection(); return; }
+  // While the pointer is still selecting, do nothing heavy; matching runs once when the selection settles.
+  if (selectionPointerDown) { hideSelectionTools(); return; }
+  queueSelectionSettle(140);
+});
+function queueSelectionSettle(delay) { clearTimeout(selectionTimer); selectionTimer = setTimeout(() => { selectionTimer = 0; handleSelectionChange(); }, delay); }
+function selectionInReader(sel) {
+  if (!sel || sel.isCollapsed || !sel.rangeCount) return null;
+  const range = sel.getRangeAt(0);
+  const startLayer = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest?.(".textLayer");
+  const pane = startLayer?.closest(".pane");
+  return pane ? { range, pane } : null;
+}
+function cleanCopiedText(text) {
+  return (text || "").replace(/\u0000/g, "").replace(/[ﬀ-ﬆ]/g, ch => ch.normalize("NFKC")).replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+// Native Ctrl/⌘+C copies the same clean text as the toolbar.
+document.addEventListener("copy", e => {
+  const sel = document.getSelection(); if (!selectionInReader(sel)) return;
+  e.clipboardData.setData("text/plain", cleanCopiedText(sel.toString())); e.preventDefault();
+});
 function clearMirrorSelection() {
-  appState.selectionToken++; for (const el of document.querySelectorAll(".mirror-selected")) el.classList.remove("mirror-selected");
-  appState.lastSelection = null; $("#selectionTools").hidden = true;
+  appState.selectionToken++; for (const el of mirrorSelected) el.classList.remove("mirror-selected"); mirrorSelected.clear();
+  appState.lastSelection = null; hideSelectionTools();
 }
 async function handleSelectionChange() {
-  const sel = document.getSelection();
-  if (!sel || sel.isCollapsed || !sel.rangeCount) { if (!sel || sel.isCollapsed) clearMirrorSelection(); return; }
-  const range = sel.getRangeAt(0); const startEl = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement)?.closest?.(".textLayer");
-  if (!startEl) return;
-  const paneEl = startEl.closest(".pane"), side = paneEl?.dataset.side; if (!side) return;
-  appState.activeSide = side; const source = panes[side], target = source.other(), sourceText = sel.toString().trim();
+  const sel = document.getSelection(), hit = selectionInReader(sel);
+  if (!hit) { if (!sel || sel.isCollapsed) clearMirrorSelection(); return; }
+  const { range, pane: paneEl } = hit, side = paneEl.dataset.side; if (!side) return;
+  appState.activeSide = side; const source = panes[side], target = source.other(), sourceText = cleanCopiedText(sel.toString());
   if (!sourceText) return;
-  const selectionRect = range.getBoundingClientRect(); showSelectionTools(selectionRect, "已选择");
-  if (appState.layout !== "dual" || !appState.syncSelection || !target.pdf) { appState.lastSelection = { sourceText, targetText: "", side }; return; }
-
-  const token = ++appState.selectionToken; for (const el of document.querySelectorAll(".mirror-selected")) el.classList.remove("mirror-selected");
+  const token = ++appState.selectionToken; for (const el of mirrorSelected) el.classList.remove("mirror-selected"); mirrorSelected.clear();
+  appState.lastSelection = { sourceText, targetText: "", side, range: range.cloneRange() };
+  showSelectionTools();
+  if (appState.layout !== "dual" || !appState.syncSelection || !target.pdf) return;
   const pageEls = [...source.pagesEl.querySelectorAll(".page")].filter(page => {
-    const tl = page.querySelector(".textLayer"); if (!tl) return false; try { return range.intersectsNode(tl) } catch { return false }
+    const tl = page.querySelector(".textLayer"); return tl && intersectsSafe(range, tl);
   }).slice(0, 8);
-  let mirroredText = [], modes = [];
+  const mirroredText = [];
   for (const pageEl of pageEls) {
     if (token !== appState.selectionToken) return;
     const sourceModel = source.models[Number(pageEl.dataset.page) - 1];
     await source.ensureTextLayer(sourceModel, true);
-    const srcSpans = visibleTextSpans(sourceModel), selected = srcSpans.filter(s => intersectsSafe(range, s));
+    const selected = visibleTextSpans(sourceModel).filter(s => intersectsSafe(range, s));
     if (!selected.length) continue;
     const targetPage = source.mapPageTo(target, sourceModel.n), targetModel = target.models[targetPage - 1]; if (!targetModel) continue;
     await target.ensureRendered(targetModel, 260000, "fast");
@@ -1564,31 +1629,43 @@ async function handleSelectionChange() {
     if (token !== appState.selectionToken) return;
     const targetSpans = visibleTextSpans(targetModel); if (!targetSpans.length) continue;
     const localText = pageEls.length === 1 ? sourceText : selected.map(x => x.textContent).join(" ");
-    let hits = exactSpanMatch(targetSpans, localText), mode = "文本命中";
-    if (!hits) { hits = geometrySpanMatch(sourceModel, selected, targetModel, targetSpans, localText); mode = "版面对齐" }
-    for (const h of hits) h.classList.add("mirror-selected");
+    const hits = exactSpanMatch(targetSpans, localText) || geometrySpanMatch(sourceModel, selected, targetModel, targetSpans, localText);
+    for (const h of hits) { h.classList.add("mirror-selected"); mirrorSelected.add(h); }
     if (hits.length) mirroredText.push(hits.map(x => x.textContent).join(" ").replace(/\s+/g, " ").trim());
-    modes.push(mode);
   }
-  const targetText = mirroredText.join("\n").trim(); appState.lastSelection = { sourceText, targetText, side };
-  const mode = modes.includes("版面对齐") ? "同步：版面 + 顺序" : modes.length ? "同步：文本匹配" : "未找到对应文本层";
-  showSelectionTools(selectionRect, mode);
+  if (token !== appState.selectionToken || !appState.lastSelection) return;
+  appState.lastSelection.targetText = mirroredText.join("\n").trim();
+  showSelectionTools();
 }
-function showSelectionTools(rect, label) {
-  const el = $("#selectionTools"), state = $("#selectionState"); state.textContent = label; el.hidden = false;
-  requestAnimationFrame(() => {
-    const w = el.offsetWidth, h = el.offsetHeight; let left = clamp(rect.left + (rect.width - w) / 2, 8, window.innerWidth - w - 8);
-    let top = rect.top - h - 8; if (top < 8) top = Math.min(window.innerHeight - h - 8, rect.bottom + 8);
-    el.style.left = `${left}px`; el.style.top = `${top}px`;
-  });
+function hideSelectionTools() { const el = $("#selectionTools"); if (!el.hidden) el.hidden = true; cancelAnimationFrame(selectionFrame); selectionFrame = 0; }
+// Toolbar sits above the selection (below it on touch, where the system menu takes the top) and follows scrolling.
+function placeSelectionTools() {
+  selectionFrame = 0;
+  const el = $("#selectionTools"), range = appState.lastSelection?.range; if (el.hidden || !range) return;
+  const rect = range.getBoundingClientRect();
+  if ((!rect.width && !rect.height) || rect.bottom < 0 || rect.top > innerHeight) { el.style.visibility = "hidden"; return; }
+  el.style.visibility = "";
+  const w = el.offsetWidth, h = el.offsetHeight, below = matchMedia("(pointer:coarse)").matches;
+  const left = clamp(rect.left + (rect.width - w) / 2, 8, innerWidth - w - 8);
+  let top = below ? rect.bottom + 12 : rect.top - h - 10;
+  if (top < 8 || top + h > innerHeight - 8) top = below ? rect.top - h - 10 : rect.bottom + 10;
+  el.style.left = "0px"; el.style.top = "0px";
+  el.style.transform = `translate3d(${Math.round(left)}px,${Math.round(clamp(top, 8, innerHeight - h - 8))}px,0)`;
 }
+function showSelectionTools() {
+  const el = $("#selectionTools"), s = appState.lastSelection;
+  $("#copyBilingual").hidden = !s?.targetText;
+  el.hidden = false; if (!selectionFrame) selectionFrame = requestAnimationFrame(placeSelectionTools);
+}
+document.addEventListener("scroll", () => { if (!$("#selectionTools").hidden && !selectionFrame) selectionFrame = requestAnimationFrame(placeSelectionTools); }, { capture: true, passive: true });
 async function copyText(text) {
   if (!text) return;
-  try { await navigator.clipboard.writeText(text); toast("已复制") }
-  catch { const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); toast("已复制"); }
+  try { await navigator.clipboard.writeText(text); }
+  catch { const ta = document.createElement("textarea"); ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0"; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); }
+  toast("已复制"); hideSelectionTools();
 }
 $("#selectionTools").addEventListener("pointerdown", e => e.preventDefault());
-$("#copySource").onclick = () => copyText(appState.lastSelection?.sourceText || document.getSelection()?.toString() || "");
+$("#copySource").onclick = () => copyText(appState.lastSelection?.sourceText || cleanCopiedText(document.getSelection()?.toString()));
 $("#copyBilingual").onclick = () => { const s = appState.lastSelection; if (!s) return; copyText(s.targetText ? `${s.sourceText}\n\n——\n\n${s.targetText}` : s.sourceText); };
 
 const drawer = $("#historyDrawer"), backdrop = $("#drawerBackdrop"), historyList = $("#historyList");
