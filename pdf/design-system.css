@@ -502,3 +502,10 @@ body:not(.zen) .reader-panel{grid-template-rows:41px minmax(0,1fr)}
 /* one page surface: selected tab, reader toolbar and home background are the same colour; only the strip is darker */
 .workspace-tab{--tab-fill:var(--ui-bg)}
 .reader-panel .topbar,.reader-panel .pane-toolbar{background:var(--ui-bg)}
+
+/* optical label alignment: text in single-line icon+label controls shifts by the offset measured on this machine */
+
+/* the page area below the tab strip has rounded top corners on every view, like the reader toolbar */
+.app{background:var(--ui-chrome)}
+.workspace-body{background:var(--ui-bg);border-radius:var(--radius-sm) var(--radius-sm) 0 0}
+body[data-view=home] .workspace-stage{border-top-right-radius:var(--radius-sm);overflow:clip}

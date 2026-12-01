@@ -8,7 +8,7 @@ const workspacePrefs = { theme: 'system', readingMode: 'original', fileView: 'li
 if (!Array.isArray(workspacePrefs.starred)) workspacePrefs.starred = [];
 const readingModes = ['original', 'dark', 'invert', 'paper'];
 if (!readingModes.includes(workspacePrefs.readingMode)) workspacePrefs.readingMode = 'original';
-let tabDragHook = null;
+let tabDragHook = null, labelAlignHook = null;
 const workspace = { tabs: [], closed: [], active: null, section: 'recent', serial: 0, queue: Promise.resolve(), recent: [], views: [], renderToken: 0, busy: false, dragId: null };
 const paneLoad = Object.fromEntries(Object.entries(panes).map(([side, pane]) => [side, pane.loadFile.bind(pane)]));
 const documentKeys = ['file','docId','pdf','loadingTask','scale','layoutScale','zoomMode','currentPage','models','plane','baseSurfaceW','baseSurfaceH','planeOffsetX','canvasBytes','textCache','surfaceW','surfaceH'];
@@ -57,7 +57,7 @@ function renderWorkspaceTabs(focusId = null) {
   syncPdfNavigator();
   if (focusId) (focusId === 'home' ? $('#homeTab') : document.getElementById(`tab-${focusId}`))?.focus({preventScroll:true});
   if (workspace.active) document.getElementById(`tab-${workspace.active}`)?.scrollIntoView({block:'nearest',inline:'nearest'});
-  tabDragHook?.();
+  tabDragHook?.(); labelAlignHook?.();
 }
 function viewOf(pane) {
   return { scale: pane.scale, zoomMode: pane.zoomMode, currentPage: pane.currentPage, scrollTop: pane.viewer.scrollTop, scrollLeft: pane.viewer.scrollLeft, anchor:pane.getScrollAnchor(), viewportRevision: 2 };
@@ -802,3 +802,65 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 // Restore the selected tab and tab order. Only the foreground PDF is parsed at startup.
 {const boot=document.documentElement,endBoot=()=>boot.classList.remove('restoring');setTimeout(endBoot,4000);if(boot.classList.contains('restoring'))warmPdfEngine();
 enqueueWorkspace(async()=>{const saved=await restoreWorkspaceTabList();if(saved?.active&&workspace.tabs.some(tab=>tab.id===saved.active)){await activateWorkspaceTab(saved.active);endBoot()}else{endBoot();await showWorkspaceHome(['recent','all','starred'].includes(saved?.section)?saved.section:'recent')}})}
+// ── Optical label alignment ────────────────────────────────────────────────
+// Each icon+text label is measured where it is: its real baseline (snapped by the browser to whole pixels),
+// the ink of its own text drawn with its resolved font at this screen's density, and the icon's centre.
+// The text then shifts by the difference, rounded to device pixels. CJK centres on its ink; Latin on cap height.
+const labelInkCache=new Map();
+function labelInkCentre(font,text,dpr){
+  const cjk=/[㐀-鿿豈-﫿]/.test(text),sample=cjk?text.replace(/\s+/g,'').slice(0,8):'HHH',key=`${font}|${dpr}|${sample}`;
+  if(labelInkCache.has(key))return labelInkCache.get(key);
+  const size=parseFloat(font.match(/(\d+(?:\.\d+)?)px/)?.[1]||'12'),W=Math.ceil(size*sample.length*1.4*dpr)+20,H=Math.ceil(size*3*dpr),base=Math.round(size*2*dpr);
+  const canvas=document.createElement('canvas');canvas.width=W;canvas.height=H;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});ctx.font=font.replace(/\d+(?:\.\d+)?px/,m=>`${parseFloat(m)*dpr}px`);ctx.textBaseline='alphabetic';ctx.fillText(sample,4,base);
+  const data=ctx.getImageData(0,0,W,H).data;let top=-1,bottom=-1;
+  for(let y=0;y<H;y++){for(let x=0;x<W;x++)if(data[(y*W+x)*4+3]>96){if(top<0)top=y;bottom=y;break}}
+  const centre=top<0?null:((top+bottom+1)/2-base)/dpr; // CSS px relative to the baseline (negative = above)
+  labelInkCache.set(key,centre);return centre;
+}
+function alignLabels(labels){
+  const dpr=window.devicePixelRatio||1,jobs=[];
+  for(const label of labels){const host=label.parentElement,svg=host?.querySelector(':scope > svg');if(svg&&label.isConnected){label.style.translate='';jobs.push({label,svg})}}
+  for(const job of jobs){
+    const icon=job.svg.getBoundingClientRect();if(!icon.height||!job.label.getClientRects().length)continue;
+    const mark=document.createElement('i');mark.className='label-mark';mark.style.cssText='display:inline-block;width:0;height:0;vertical-align:baseline';job.label.append(mark);
+    const baseline=mark.getBoundingClientRect().top;mark.remove();
+    const ink=labelInkCentre(getComputedStyle(job.label).font,job.label.textContent,dpr);if(ink==null)continue;
+    const shift=Math.round(((icon.top+icon.bottom)/2-(baseline+ink))*dpr)/dpr;
+    job.shift=Math.abs(shift)<.5/dpr||Math.abs(shift)>6?0:shift;
+  }
+  for(const job of jobs)if(job.shift)job.label.style.translate=`0 ${job.shift}px`;
+}
+function alignAllLabels(){labelInkCache.clear();alignLabels(document.querySelectorAll('.has-label>.label-text'))}
+const LABEL_HOSTS='button,[role=tab],.workspace-tab,a[href],label';
+function markLabel(el){
+  if(el.dataset.labelChecked)return;el.dataset.labelChecked='1';
+  if(!el.querySelector(':scope > svg'))return;
+  for(const node of [...el.childNodes]){
+    if(node.nodeType===3&&node.textContent.trim()){const span=document.createElement('span');span.className='label-text';node.replaceWith(span);span.append(node)}
+    else if(node.nodeType===1&&node.tagName==='SPAN'&&node.textContent.trim()&&!node.matches('.tab-close,.nav-count,.tiny-tag')&&!node.querySelector('svg'))node.classList.add('label-text');
+  }
+  if(el.querySelector(':scope > .label-text'))el.classList.add('has-label');
+}
+function markLabels(root=document){
+  if(root.nodeType!==1&&root!==document)return;
+  if(root!==document&&root.matches?.(LABEL_HOSTS))markLabel(root);
+  for(const el of root.querySelectorAll(LABEL_HOSTS))markLabel(el);
+}
+{
+  let pending=new Set(),frame=0;
+  new MutationObserver(records=>{
+    for(const r of records){
+      // The measuring marker is ours; its insert/remove must not trigger another measurement.
+      if([...r.addedNodes,...r.removedNodes].every(n=>n.classList?.contains('label-mark')))continue;
+      if(r.type==='childList'){for(const n of r.addedNodes)if(n.nodeType===1)pending.add(n);const host=r.target.closest?.(LABEL_HOSTS);if(host){delete host.dataset.labelChecked;pending.add(host)}}
+    }
+    if(!frame)frame=requestAnimationFrame(()=>{frame=0;const fresh=[];for(const n of pending)if(n.isConnected){markLabels(n);fresh.push(...(n.matches?.('.has-label')?n.querySelectorAll(':scope>.label-text'):[]),...n.querySelectorAll?.('.has-label>.label-text')||[])}pending.clear();alignLabels(fresh)});
+  }).observe(document.body,{childList:true,subtree:true});
+  markLabels();alignAllLabels();document.fonts?.ready?.then(alignAllLabels);
+  // Panels hidden at start (reader toolbar, dialogs) are measured when a view change reveals them.
+  let alignFrame=0;labelAlignHook=()=>{if(alignFrame)return;alignFrame=requestAnimationFrame(()=>requestAnimationFrame(()=>{alignFrame=0;alignAllLabels()}))};
+  // Re-measure when the screen density changes (zoom, moving to another monitor) or the theme swaps fonts.
+  const watchDensity=()=>matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`).addEventListener('change',()=>{alignAllLabels();watchDensity()},{once:true});watchDensity();
+  addEventListener('resize',()=>{clearTimeout(alignLabels.timer);alignLabels.timer=setTimeout(alignAllLabels,200)});
+}
