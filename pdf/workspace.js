@@ -588,7 +588,7 @@ function tabSlotAt(x){
 function fileDropTarget(x,y){
   const header=$('.window-bar').getBoundingClientRect();
   const reader=document.body.dataset.view==='reader'&&activeWorkspaceTab();
-  if(!reader||y<=header.bottom)return {zone:'tab',index:y<=header.bottom?tabSlotAt(x):(fileDrag.index??fileDrag.slots?.length??$('#tabList').querySelectorAll('.document-tab').length)};
+  if(!reader||y<=header.bottom)return {zone:'tab',x,inStrip:y<=header.bottom};
   // The target outline hugs the reading area (viewer) itself. Dual: whichever pane holds the pointer (panes stack on
   // portrait phones). Single: the visible viewer split into the half that opens left or right.
   let left,right,side;
@@ -620,22 +620,42 @@ function flipTabStrip(mutate,{enter=null,skip=null}={}){
     if(Math.abs(dx)>.5)node.animate([{transform:`translateX(${dx}px)`},{transform:'none'}],{duration:TAB_MS,easing:TAB_EASE,id:'tab-flip'});
   }
 }
-function placeTabGhost(index,count){
+// One reordering rule for every tab-strip drag — moving a tab or dropping files: the moving item changes slot
+// once its leading edge passes a neighbour's midpoint, so neighbours make room at half overlap. Positions come from
+// offsetLeft, which ignores in-flight transforms, so a resting pointer never swaps back and forth.
+function slideTabSlot(node,left,width,{skip=null}={}){
+  let moved=true,swapped=false;
+  while(moved){
+    moved=false;
+    const next=node.nextElementSibling?.classList.contains('document-tab')?node.nextElementSibling:null;
+    const prev=node.previousElementSibling?.classList.contains('document-tab')?node.previousElementSibling:null;
+    if(next&&left+width>next.offsetLeft+next.offsetWidth/2+TAB_SWAP_SLACK){flipTabStrip(()=>next.after(node),{skip});moved=swapped=true}
+    else if(prev&&left<prev.offsetLeft+prev.offsetWidth/2-TAB_SWAP_SLACK){flipTabStrip(()=>prev.before(node),{skip});moved=swapped=true}
+  }
+  return swapped;
+}
+function placeTabGhost(target,count){
   const list=$('#tabList');let ghost=$('#tabDropGhost');
   if(!ghost){ghost=document.createElement('div');ghost.id='tabDropGhost';ghost.className='workspace-tab drop-ghost';ghost.setAttribute('aria-hidden','true');ghost.innerHTML=icon('plus')+'<span></span>'}
   const label=count>1?`${count} 个新标签`:'新标签';if(ghost.lastChild.textContent!==label)ghost.lastChild.textContent=label;
-  const before=[...list.querySelectorAll('.document-tab')][index]||null;
-  fileDrag.index=index;
-  if(ghost.parentNode===list&&ghost.nextElementSibling===before)return;
-  const fresh=ghost.parentNode!==list;
-  flipTabStrip(()=>list.insertBefore(ghost,before),{enter:fresh?ghost:null});
+  if(ghost.parentNode!==list){
+    // First appearance: open the slot under the pointer (or at the end when the pointer is below the strip).
+    fileDrag.index=null;
+    const index=target.inStrip?tabSlotAt(target.x):list.querySelectorAll('.document-tab').length;
+    flipTabStrip(()=>list.insertBefore(ghost,[...list.querySelectorAll('.document-tab')][index]||null),{enter:ghost});
+  }else if(target.inStrip){
+    // Same rule as moving a tab: a tab-width placeholder centred on the pointer.
+    const width=list.querySelector('.document-tab:not(.drop-ghost)')?.offsetWidth||ghost.offsetWidth;
+    slideTabSlot(ghost,tabContentX(target.x)-width/2,width);
+  }
+  fileDrag.index=[...list.children].filter(node=>node===ghost||node.classList.contains('document-tab')).indexOf(ghost);
 }
 function removeTabGhost(){const ghost=$('#tabDropGhost');if(ghost)flipTabStrip(()=>ghost.remove());fileDrag.index=null}
 function clearFileDropHints(){$('#paneDropHint').hidden=true;removeTabGhost();fileDrag.slots=null;cancelAnimationFrame(fileDrag.frame);fileDrag.frame=0}
 function paintFileDrop(){
   fileDrag.frame=0;if(!fileDrag.point)return;
   const target=fileDropTarget(fileDrag.point.x,fileDrag.point.y),hint=$('#paneDropHint');
-  if(target.zone==='tab'){hint.hidden=true;placeTabGhost(target.index,fileDrag.count);return}
+  if(target.zone==='tab'){hint.hidden=true;placeTabGhost(target,fileDrag.count);return}
   removeTabGhost();
   const label=target.inPlace?'在此打开':target.zone==='left'?'在左侧打开':'在右侧打开',b=hint.querySelector('b');if(b.textContent!==label)b.textContent=label;
   Object.assign(hint.style,{left:`${target.rect.left}px`,top:`${target.rect.top}px`,width:`${target.rect.width}px`,height:`${target.rect.height}px`});
@@ -660,7 +680,7 @@ document.addEventListener('drop',event=>{
   const files=Array.from(event.dataTransfer.files);
   fileDragDepth=0;fileDrag.point=null;$('#paneDropHint').hidden=true;$('#tabDropGhost')?.remove();fileDrag.index=null;fileDrag.slots=null;
   if(target.zone==='tab'){
-    enqueueWorkspace(()=>openWorkspaceFiles(files,{insertAt:target.index}));
+    enqueueWorkspace(()=>openWorkspaceFiles(files,{insertAt:target.index??null}));
     return;
   }
   enqueueWorkspace(async()=>{
@@ -701,16 +721,7 @@ function layoutTabDrag(){
   const tabs=[...list.querySelectorAll('.document-tab')],home=$('#homeTab'),last=tabs.at(-1);
   const min=home.offsetLeft+home.offsetWidth,max=last.offsetLeft+last.offsetWidth-node.offsetWidth;
   const left=clamp(tabContentX(tabDrag.x)-tabDrag.grab,min,Math.max(min,max));
-  let moved=true,swapped=false;
-  while(moved){
-    moved=false;
-    const next=node.nextElementSibling?.classList.contains('document-tab')?node.nextElementSibling:null;
-    const prev=node.previousElementSibling?.classList.contains('document-tab')?node.previousElementSibling:null;
-    // Swap once the leading edge passes a neighbour's midpoint, so neighbours make room at half overlap.
-    if(next&&left+node.offsetWidth>next.offsetLeft+next.offsetWidth/2+TAB_SWAP_SLACK){flipTabStrip(()=>next.after(node),{skip:node});moved=swapped=true}
-    else if(prev&&left<prev.offsetLeft+prev.offsetWidth/2-TAB_SWAP_SLACK){flipTabStrip(()=>prev.before(node),{skip:node});moved=swapped=true}
-  }
-  if(swapped)syncTabOrderFromStrip();
+  if(slideTabSlot(node,left,node.offsetWidth,{skip:node}))syncTabOrderFromStrip();
   node.style.transform=`translateX(${left-node.offsetLeft}px)`;
   const r=list.getBoundingClientRect(),edge=tabDrag.x<r.left+28?-1:tabDrag.x>r.right-28?1:0;
   if(edge&&list.scrollWidth>list.clientWidth){list.scrollLeft+=edge*8;tabDrag.frame=requestAnimationFrame(layoutTabDrag)}
