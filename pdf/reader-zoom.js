@@ -43,6 +43,7 @@ Object.assign(PdfPane.prototype, {
     this.viewer.scrollTop = top;
     this.syncEcho = {left: this.viewer.scrollLeft, top: this.viewer.scrollTop, until: performance.now() + 150};
     this.updateZoomUI();
+    this.queueRefine?.();
   },
 
   flushZoomFrame() {

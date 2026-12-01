@@ -26,18 +26,18 @@ const CFG = Object.freeze({
   MAX_SCALE: 6,
   DEFAULT_SCALE: 1,
   ZOOM_STEP: 1.15,
-  DPR_CAP: 1.5,
-  MOTION_RENDER_SCALE_CAP: 1.25,
-  MOTION_CANVAS_PIXELS: 1_000_000,
+  DPR_CAP: 2,
+  MOTION_RENDER_SCALE_CAP: 1.5,
+  MOTION_CANVAS_PIXELS: 1_600_000,
   SCROLL_RENDER_INTERVAL_MS: 80,
   TEXT_DOM_PAGES: 12,
-  FAST_RENDER_SCALE_CAP: 1.75,
+  FAST_RENDER_SCALE_CAP: 2.5,
   SHARP_RENDER_SCALE_CAP: 3.2,
-  FAST_CANVAS_PIXELS: 2_600_000,
+  FAST_CANVAS_PIXELS: 4_000_000,
   SHARP_CANVAS_PIXELS: 6_000_000,
   CANVAS_MEMORY_BUDGET: matchMedia("(pointer: coarse)").matches ? 50_331_648 : 134_217_728, // 128 MiB per pane
   WHEEL_ZOOM_SETTLE_MS: 110,
-  SHARP_IDLE_MS: 340,
+  SHARP_IDLE_MS: 180,
   TEXT_IDLE_MS: 180,
   SCROLL_IDLE_MS: 200,
   GEOMETRY_SETTLE_MS: 120,
@@ -617,6 +617,7 @@ class PdfPane {
 
   updateSurfaceGeometry(scale = this.layoutScale) {
     if (!this.plane) return;
+    if (this.detailModels?.size) for (const m of this.detailModels) this.arrangeLayers?.(m, scale);
     const visualW = this.baseSurfaceW * scale;
     const visualH = this.baseSurfaceH * scale;
     const contentW = Math.max(this.viewportW, visualW);
@@ -722,7 +723,8 @@ class PdfPane {
     const cap = quality === "motion" ? CFG.MOTION_RENDER_SCALE_CAP : quality === "sharp" ? CFG.SHARP_RENDER_SCALE_CAP : CFG.FAST_RENDER_SCALE_CAP;
     const pixelBudget = quality === "motion" ? CFG.MOTION_CANVAS_PIXELS : quality === "sharp" ? CFG.SHARP_CANVAS_PIXELS : CFG.FAST_CANVAS_PIXELS;
 
-    let target = Math.min(zoom * dpr, cap);
+    // Quantised to √2 levels: zooming inside a level never changes the wanted bitmap, so it never re-renders.
+    let target = Math.min(this.levelFor ? this.levelFor(zoom * dpr) : zoom * dpr, cap);
     const maxByPixels = Math.sqrt(pixelBudget / Math.max(1, (model.actualW || model.baseW) * (model.actualH || model.baseH)));
     target = Math.min(target, maxByPixels);
     return clamp(target, .3, CFG.SHARP_RENDER_SCALE_CAP);
@@ -735,7 +737,8 @@ class PdfPane {
     model.lastUsed = performance.now();
     const targetScale = this.desiredRenderScale(model, quality);
 
-    if (model.renderedScale >= targetScale * .96 && model.canvas?.width > 1) {
+    const tooDense = quality !== "motion" && model.renderedScale > targetScale * 2.4;
+    if (model.renderedScale >= targetScale * .96 && model.canvas?.width > 1 && !tooDense) {
       if (!this.isScrolling && !model.textReady) this.scheduleTextLayer(model);
       return;
     }
@@ -760,7 +763,7 @@ class PdfPane {
         if (generation !== this.generation || ticket !== model.ticket || !model.el.isConnected) return;
 
         const renderScale = this.desiredRenderScale(model, quality);
-        if (model.renderedScale >= renderScale * .96 && model.canvas?.width > 1) return;
+        if (model.renderedScale >= renderScale * .96 && model.canvas?.width > 1 && !(quality !== "motion" && model.renderedScale > renderScale * 2.4)) return;
         model.pendingScale = renderScale;
         const viewport = page.getViewport({ scale: renderScale });
 
@@ -1066,7 +1069,7 @@ class PdfPane {
       const priority = Math.max(1, 200000 - Math.round(distance * 100));
       // Cached and queued pages require no Promise allocation at scroll frequency.
       const target = this.desiredRenderScale(m,quality);
-      if (m.canvas?.width > 1 && m.renderedScale >= target * .96) { m.lastUsed = performance.now(); continue; }
+      if (m.canvas?.width > 1 && m.renderedScale >= target * .96 && (quality === "motion" || m.renderedScale <= target * 2.4)) { m.lastUsed = performance.now(); continue; }
       if (m.rendering && m.pendingScale >= target * .96) continue;
       this.ensureRendered(m, priority, quality);
     }
@@ -1080,6 +1083,155 @@ class PdfPane {
     for (const m of this.modelsInViewport(96)) this.scheduleTextLayer(m);
   }
 
+  // ── Resolution levels: zoom never waits for rendering ──────────────────────────
+  // Bitmaps are rendered at quantised levels (√2 apart) of device pixels per page unit, never at the exact zoom, so
+  // zooming inside a level only rescales pixels that already exist. Above each page bitmap sit up to three region layers:
+  //   detail  – the view (+margin) at the current level: what is seen at rest;
+  //   reserve – the view at ≈2× that level, rendered ahead in idle time: zooming in up to 2× never magnifies pixels;
+  //   live    – rendered during a gesture, slice by slice, only when nothing on screen is sharp enough.
+  // The densest layer that is not over-shrunk stays on top, re-ranked on every zoom frame. Whether anything re-renders
+  // is decided by coverage at a level, not by the zoom value, so most gestures cause no rendering at all.
+  levelFor(devicePxPerUnit) { return Math.pow(Math.SQRT2, Math.ceil(Math.log2(Math.max(1e-3, devicePxPerUnit)) * 2 - 1e-6)); }
+  unitsPerPoint(model) { return Math.max(1, model.el.offsetWidth) / Math.max(1, model.actualW || model.baseW); }
+  baseUnit(model) { return model.canvas?.width > 1 ? (model.renderedScale || 0) / this.unitsPerPoint(model) : 0; }
+  // Visible part of a page (plus padding in screen px), in the page's own CSS units.
+  viewRect(model, padX = 0, padY = 0) {
+    if (typeof model?.el?.getBoundingClientRect !== "function" || typeof this.viewer?.getBoundingClientRect !== "function") return null;
+    const box = model.el.getBoundingClientRect(), view = this.viewer.getBoundingClientRect();
+    if (!box.width || !box.height) return null;
+    const k = box.width / Math.max(1, model.el.offsetWidth);
+    const x0 = Math.max(0, (view.left - padX - box.left) / k), y0 = Math.max(0, (view.top - padY - box.top) / k);
+    const x1 = Math.min(model.el.offsetWidth, (view.right + padX - box.left) / k), y1 = Math.min(model.el.offsetHeight, (view.bottom + padY - box.top) / k);
+    return x1 - x0 > .5 && y1 - y0 > .5 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+  }
+  covers(canvas, r) {
+    const c = canvas?._rect; return !!c && !!r && c.x <= r.x + .5 && c.y <= r.y + .5 && c.x + c.w >= r.x + r.w - .5 && c.y + c.h >= r.y + r.h - .5;
+  }
+  bestUnitOver(model, r) {
+    let best = this.baseUnit(model);
+    for (const kind of ["detail", "reserve", "live"]) if (this.covers(model[kind], r)) best = Math.max(best, model[kind]._unit);
+    return best;
+  }
+  // Densest on top, but never a layer shrunk more than 2.4× (it would alias) above one that fits.
+  arrangeLayers(model, scale = this.layoutScale) {
+    const layers = ["detail", "reserve", "live"].map(kind => model[kind]).filter(Boolean);
+    if (!layers.length || !model.canvas?.isConnected) return;
+    const need = scale * (window.devicePixelRatio || 1);
+    const rank = c => { const e = c._unit / need; return e < 1 ? e : e <= 2.4 ? 10 + e : 5 + 1 / e; };
+    layers.sort((a, b) => rank(a) - rank(b));
+    let anchor = model.canvas;
+    for (const c of layers) { if (anchor.nextElementSibling !== c) anchor.after(c); anchor = c; }
+  }
+  dropLayer(model, kind) {
+    try { model[kind + "Task"]?.cancel(); } catch {} model[kind + "Task"] = null;
+    const canvas = model[kind]; if (!canvas) return;
+    canvas.width = canvas.height = 1; canvas.remove(); model[kind] = null;
+  }
+  dropDetail(model) {
+    if (!model) return;
+    for (const kind of ["detail", "reserve", "live"]) this.dropLayer(model, kind);
+    this.detailModels?.delete(model);
+  }
+  dropAllDetails() {
+    this.detailToken = (this.detailToken || 0) + 1;
+    for (const model of [...(this.detailModels || [])]) this.dropDetail(model);
+    for (const model of this.models) for (const kind of ["detail", "reserve", "live"]) if (model[kind + "Task"]) { try { model[kind + "Task"].cancel(); } catch {} model[kind + "Task"] = null; }
+  }
+  // Render `rect` (page units) of a page at `unit` bitmap pixels per page unit, then place it in one frame.
+  async renderRegion(model, kind, rect, unit, { urgent = false } = {}) {
+    const token = this.detailToken || 0, generation = this.generation;
+    const page = await this.ensurePage(model).catch(() => null);
+    if (!page || token !== (this.detailToken || 0) || generation !== this.generation || !model.el.isConnected) return null;
+    const W = Math.max(1, Math.ceil(rect.w * unit)), H = Math.max(1, Math.ceil(rect.h * unit));
+    const canvas = document.createElement("canvas");
+    canvas.className = `pdf-detail pdf-${kind}`; canvas.width = W; canvas.height = H;
+    const viewport = page.getViewport({ scale: unit * this.unitsPerPoint(model) });
+    const task = page.render({ canvasContext: canvas.getContext("2d", { alpha: false }), viewport, transform: [1, 0, 0, 1, -rect.x * unit, -rect.y * unit], intent: "display", background: "rgb(255,255,255)" });
+    // Live layers render one slice per frame during the gesture; background layers yield to any gesture.
+    if (!urgent) task.onContinue = resume => { if (this.isScrolling || this.zoomPreviewActive || this.panState) setTimeout(resume, 60); else resume(); };
+    const taskKey = kind + "Task"; try { model[taskKey]?.cancel(); } catch {} model[taskKey] = task;
+    try { await task.promise; } catch { canvas.width = canvas.height = 1; if (model[taskKey] === task) model[taskKey] = null; return null; }
+    if (model[taskKey] === task) model[taskKey] = null;
+    if (token !== (this.detailToken || 0) || generation !== this.generation || !model.el.isConnected || !model.canvas?.isConnected) { canvas.width = canvas.height = 1; return null; }
+    canvas._unit = unit; canvas._rect = { x: rect.x, y: rect.y, w: W / unit, h: H / unit };
+    Object.assign(canvas.style, { left: `${rect.x}px`, top: `${rect.y}px`, width: `${W / unit}px`, height: `${H / unit}px` });
+    const old = model[kind]; model.canvas.after(canvas); model[kind] = canvas;
+    if (old) { old.width = old.height = 1; old.remove(); }
+    (this.detailModels ||= new Set()).add(model);
+    this.arrangeLayers(model);
+    return canvas;
+  }
+  // During zoom and scroll: if the view is not sharp, render it now (one at a time, sliced per frame).
+  // Runs once right after the zoom or scroll frame that asked for it — never inside it, never at input frequency.
+  // On devices too slow to render a live layer quickly, scrolling keeps its frame rate and sharpens once it stops.
+  queueRefine({ scrolling = false } = {}) {
+    if (scrolling && this.liveCost > 160) return;
+    if (this.refineTimer || !this.pdf) return;
+    this.refineTimer = setTimeout(() => { this.refineTimer = 0; this.refineLive(); }, 0);
+  }
+  async refineLive() {
+    if (!this.pdf || !this.models?.length || this.paneEl.hidden || this.documentOpening || document.body.dataset.view === "home") return;
+    if (this.liveBusy) { this.liveAgain = true; return; }
+    const need = this.layoutScale * (window.devicePixelRatio || 1), visible = this.modelsInViewport(0);
+    // Pages revealed by zooming out get a bitmap at once rather than a placeholder.
+    for (const m of visible) if (!(m.canvas?.width > 1) && !m.rendering) this.ensureRendered(m, 400000, "motion");
+    let target = null, rect = null;
+    for (const m of visible) {
+      const r = this.viewRect(m); if (!r) continue;
+      if (this.bestUnitOver(m, r) < need * .97) { target = m; rect = this.viewRect(m, this.viewportW * .05, this.viewportH * .35) || r; break; }
+    }
+    if (!target) return;
+    const unit = this.levelFor(need);
+    if (rect.w * rect.h * unit * unit > 12_000_000) rect = this.viewRect(target);
+    if (!rect || rect.w * rect.h * unit * unit > 16_000_000) return;
+    this.liveBusy = true; let placed = null; const started = performance.now();
+    try {
+      placed = await this.renderRegion(target, "live", rect, unit, { urgent: true });
+      if (placed) { const cost = performance.now() - started; this.liveCost = this.liveCost ? this.liveCost * .7 + cost * .3 : cost; }
+    }
+    finally { this.liveBusy = false; if (placed || this.liveAgain) { this.liveAgain = false; this.queueRefine(); } }
+  }
+  async renderDetails() {
+    if (!this.pdf || this.paneEl.hidden || this.isScrolling || this.zoomPreviewActive || this.panState || this.documentOpening || document.body.dataset.view === 'home') return;
+    // Passes coalesce: a request during a running pass schedules exactly one follow-up instead of cancelling it.
+    if (this.detailRunning) { this.detailAgain = true; return; }
+    this.detailRunning = true;
+    try { await this.renderLevelPass(); }
+    finally { this.detailRunning = false; if (this.detailAgain) { this.detailAgain = false; this.renderDetails(); } }
+  }
+  // At rest: make sure the view has a layer at the current level and a ≈2× reserve. Coverage decides, not the zoom value.
+  async renderLevelPass() {
+    const token = this.detailToken || 0, generation = this.generation, dpr = window.devicePixelRatio || 1;
+    const need = this.layoutScale * dpr, level = this.levelFor(need);
+    const budget = matchMedia("(pointer:coarse)").matches ? 10_000_000 : 16_000_000;
+    const near = this.modelsInViewport(Math.round(this.viewportH * .6)), nearSet = new Set(near);
+    for (const m of [...(this.detailModels || [])]) if (!nearSet.has(m)) this.dropDetail(m);
+    const stale = () => token !== (this.detailToken || 0) || generation !== this.generation;
+    for (const m of near) {
+      if (stale()) return;
+      // Rest layer reaches well beyond the view, so ordinary scrolling at high zoom stays inside existing pixels.
+      const rect = this.viewRect(m, this.viewportW * .1, this.viewportH * .6); if (!rect) continue;
+      if (Math.max(this.baseUnit(m), this.desiredRenderScale(m, "sharp") / this.unitsPerPoint(m)) >= need * .97) { this.dropLayer(m, "detail"); this.dropLayer(m, "live"); continue; }
+      const fits = c => this.covers(c, rect) && c._unit >= need * .97 && c._unit <= need * 2.4;
+      if (fits(m.detail)) continue;
+      // A live layer that already does the job is promoted instead of rendering the same pixels again.
+      if (fits(m.live)) { const live = m.live; m.live = null; this.dropLayer(m, "detail"); m.detail = live; this.arrangeLayers(m); continue; }
+      if (rect.w * rect.h * level * level > budget) continue;
+      await this.renderRegion(m, "detail", rect, level);
+    }
+    for (const m of this.modelsInViewport(0)) {
+      if (stale()) return;
+      const rect = this.viewRect(m); if (!rect) continue;
+      let unit = this.levelFor(need * 2);
+      while (unit > need * 1.15 && rect.w * rect.h * unit * unit > budget) unit /= Math.SQRT2;
+      if (unit < need * 1.4 || this.baseUnit(m) >= need * 1.9) { this.dropLayer(m, "reserve"); continue; }
+      if (this.covers(m.reserve, rect) && m.reserve._unit >= need * 1.9) continue;
+      await this.renderRegion(m, "reserve", rect, unit);
+    }
+    if (stale()) return;
+    for (const m of near) { const r = this.viewRect(m); if (m.live && r && (this.covers(m.detail, r) || this.covers(m.reserve, r))) this.dropLayer(m, "live"); }
+  }
+
   cancelSharpRender() {
     clearTimeout(this.sharpTimer);
     this.sharpTimer = 0;
@@ -1091,10 +1243,12 @@ class PdfPane {
       if (!this.pdf || this.paneEl.hidden || document.body.dataset.view === 'home' || this.zoomPreviewActive || this.panState || this.isScrolling || this.documentOpening) return;
       const visible = this.modelsInViewport(Math.min(220, this.viewportH * .18));
       const centerBase = (this.viewer.scrollTop + this.viewportH / 2) / Math.max(.00001, this.layoutScale);
-      for (const m of visible) {
+      this.renderDetails?.();
+      const work = visible.map(m => {
         const distance = Math.abs((m.baseTop + m.baseH / 2) - centerBase);
-        this.ensureRendered(m, Math.max(1, 300000 - Math.round(distance * 100)), "sharp");
-      }
+        return this.ensureRendered(m, Math.max(1, 300000 - Math.round(distance * 100)), "sharp");
+      });
+      Promise.allSettled(work).then(() => this.renderDetails?.());
     }, CFG.SHARP_IDLE_MS);
   }
 
@@ -1250,6 +1404,7 @@ onScroll() {
 
     this.updateCurrentPage();
     this.scheduleScrollRender();
+    this.queueRefine?.({ scrolling: true });
 
     const isEcho = this.consumeSyncEcho();
 

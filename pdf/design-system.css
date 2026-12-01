@@ -475,3 +475,9 @@ body:not(.zen) .reader-panel{grid-template-rows:41px minmax(0,1fr)}
   .reader-panel .layout-switch{height:40px;padding:4px}
   .reader-panel .layout-switch button{height:32px;min-height:32px!important}
 }
+
+/* pixel-exact detail layer over the page bitmap (see PdfPane.renderDetails) */
+.page canvas.pdf-detail{inset:auto;z-index:1;pointer-events:none;image-rendering:auto}
+.reader-panel[data-reading-mode=dark] .pdf-detail{filter:invert(.9) hue-rotate(180deg) brightness(.96)}
+.reader-panel[data-reading-mode=invert] .pdf-detail{filter:invert(1)}
+.reader-panel[data-reading-mode=paper] .pdf-detail{filter:sepia(.23) saturate(.75) brightness(.98)}

@@ -66,10 +66,11 @@ function stopPaneActivity(pane) {
   pane.cancelTouch?.();
   if (pane.zoomPreviewActive) pane.commitWheelZoom();
   ++pane.generation;
-  for (const field of ['viewSaveTimer','wheelZoomTimer','sharpTimer','scrollIdleTimer','geometryTimer','controlsTimer','scrollRenderTimer']) { clearTimeout(pane[field]); pane[field] = 0; }
+  for (const field of ['viewSaveTimer','wheelZoomTimer','sharpTimer','scrollIdleTimer','geometryTimer','controlsTimer','scrollRenderTimer','refineTimer']) { clearTimeout(pane[field]); pane[field] = 0; }
   for (const field of ['scrollRaf','resizeRaf','panRaf']) { cancelAnimationFrame(pane[field]); pane[field] = 0; }
   if (pane.memoryPruneHandle) { if ('cancelIdleCallback' in window) cancelIdleCallback(pane.memoryPruneHandle); else clearTimeout(pane.memoryPruneHandle); pane.memoryPruneHandle = 0; }
   pane.isScrolling = false; pane.panState = null; pane.syncEcho = null; pane.motionRange = "";
+  pane.dropAllDetails?.();
   for (const model of pane.models) { pane.cancelModelRender(model); pane.cancelTextWork(model); }
   pane.viewer.classList.remove('panning','zoom-preview');
 }
