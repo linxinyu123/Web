@@ -481,3 +481,8 @@ body:not(.zen) .reader-panel{grid-template-rows:41px minmax(0,1fr)}
 .reader-panel[data-reading-mode=dark] .pdf-detail{filter:invert(.9) hue-rotate(180deg) brightness(.96)}
 .reader-panel[data-reading-mode=invert] .pdf-detail{filter:invert(1)}
 .reader-panel[data-reading-mode=paper] .pdf-detail{filter:sepia(.23) saturate(.75) brightness(.98)}
+
+/* tabs own their states: the home tab is a <button>, but must never take generic button hover/press fills */
+.tab-list>.workspace-tab:is(:hover,:active,:focus){background-color:transparent}
+.tab-list>.workspace-tab:is([aria-selected=true],.drop-ghost):is(:hover,:active,:focus){background-color:var(--tab-fill)}
+.tab-list>.workspace-tab:focus:not(:focus-visible){outline:none}
