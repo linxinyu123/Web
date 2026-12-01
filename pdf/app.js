@@ -2857,6 +2857,13 @@ function holdPaint(){
     const b=canvas.getBoundingClientRect();if(b.bottom<r.top||b.top>r.bottom||b.right<r.left||b.left>r.right)return;
     copy.width=canvas.width;copy.height=canvas.height;copy.getContext('2d',{alpha:false}).drawImage(canvas,0,0);
   });
+  // Some layout depends on body[data-view]/[data-layout], which flip the moment the switch starts.
+  // Pin what those rules control on the copy, so the frozen screen keeps exactly the layout it was captured with.
+  for(const sel of ['.workspace-sidebar','.workspace-stage','.mobile-dock','.mobile-open-fab','.main','.pane','.pane-toolbar','.divider']){
+    const a=[...body.querySelectorAll(sel)],b=[...frame.querySelectorAll(sel)];
+    a.forEach((el,i)=>{const copy=b[i];if(!copy)return;const c=getComputedStyle(el);
+      for(const prop of ['display','grid-template-columns','grid-template-rows','width','flex'])copy.style.setProperty(prop,c.getPropertyValue(prop),'important')});
+  }
   const scrollers=s=>[...body.querySelectorAll(s)],clones=s=>[...frame.querySelectorAll(s)];
   for(const sel of ['.home-panel','.viewer','.sidebar-scroll','.recent-files']){
     const a=scrollers(sel),b=clones(sel);a.forEach((el,i)=>{if(b[i]){b[i].scrollTop=el.scrollTop;b[i].scrollLeft=el.scrollLeft}});

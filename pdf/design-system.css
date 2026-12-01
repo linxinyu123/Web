@@ -2,14 +2,14 @@
 *,*::before,*::after{corner-shape:squircle}
 /* Shared visual rules adapted from the supplied Neco and Leza HTML references.
    Brand, theme, type, radii and control states have one source of truth. */
-@font-face{font-family:Nunito;font-style:normal;font-weight:400 900;font-display:swap;src:url('fonts/nunito-latin.woff2') format('woff2')}
+@font-face{font-family:Nunito;font-style:normal;font-weight:400 900;font-display:swap;ascent-override:106%;descent-override:30%;line-gap-override:0%;src:url('fonts/nunito-latin.woff2') format('woff2')}
 :root {
   color-scheme:light;
   --ui-brand:#F4C04B;
   --ui-primary:#102940;
   --ui-font:Nunito,"Microsoft YaHei UI","PingFang SC","Segoe UI",system-ui,sans-serif;
   --ui-text:#102940;--ui-secondary:#657181;--ui-muted:#77818C;
-  --ui-bg:#F5F5F7;--ui-surface:#FFFFFF;--ui-soft:#F3F4F6;--ui-chrome:#F3F4F6;
+  --ui-bg:#F5F5F7;--ui-surface:#FFFFFF;--ui-soft:#F3F4F6;--ui-chrome:#E9ECF0;
   /* User color is ARGB #FFFDEDD1: opaque CSS RGB #FDEDD1. */
   --ui-field:#F9FAFB;--ui-selected:#FDEDD1;--ui-hover:#F0F1F4;--ui-pressed:#E9EBEF;
   --ui-line:#EDEFF2;--ui-border:#E5E7EB;--ui-border-strong:#CFD5DE;
@@ -23,7 +23,7 @@
 :root[data-theme=dark]{
   color-scheme:dark;
   --ui-text:#E8EDF4;--ui-secondary:#A5B0BF;--ui-muted:#91A0B2;
-  --ui-bg:#121A24;--ui-surface:#1B2633;--ui-soft:#233140;--ui-chrome:#0F1721;
+  --ui-bg:#121A24;--ui-surface:#1B2633;--ui-soft:#233140;--ui-chrome:#0A1018;
   /* User color is ARGB #FF52503F: opaque CSS RGB #52503F. */
   --ui-field:#202E3D;--ui-selected:#52503F;--ui-hover:#293747;--ui-pressed:#334252;
   --ui-line:#2C3948;--ui-border:#354455;--ui-border-strong:#506175;
@@ -452,7 +452,7 @@ body[data-view=reader] .toast{bottom:calc(84px + env(safe-area-inset-bottom,0px)
 body.tab-dragging,body.tab-dragging *{cursor:grabbing!important}
 
 /* paint holding: frozen copy of the previous screen while the next document prepares */
-.paint-hold{position:fixed;z-index:120;overflow:hidden;pointer-events:none;contain:strict}
+.paint-hold{position:fixed;z-index:120;overflow:hidden;pointer-events:none;contain:strict;background:var(--ui-bg)}
 .paint-hold>.workspace-body{width:100%;height:100%}
 /* reload with a saved session: show the reading surface, not home, until the tab is restored */
 .restoring :is(#homePanel,.workspace-sidebar,.mobile-dock,.mobile-open-fab),.paint-hold.boot :is(#homePanel,.workspace-sidebar){display:none!important}
@@ -486,3 +486,19 @@ body:not(.zen) .reader-panel{grid-template-rows:41px minmax(0,1fr)}
 .tab-list>.workspace-tab:is(:hover,:active,:focus){background-color:transparent}
 .tab-list>.workspace-tab:is([aria-selected=true],.drop-ghost):is(:hover,:active,:focus){background-color:var(--tab-fill)}
 .tab-list>.workspace-tab:focus:not(:focus-visible){outline:none}
+
+/* selection toolbar: just the action pills, no surrounding card */
+.selection-tools{padding:0;gap:6px;border:0;background:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+.selection-tools button{box-shadow:0 6px 18px #00000029}
+.selection-tools button:not(.selection-primary){background:var(--ui-surface);color:var(--ui-text)}
+.selection-tools button:not(.selection-primary):hover{background:var(--ui-soft)}
+
+/* reader toolbar: rounded top corners matching the tabs; the corners reveal the tab-strip colour behind */
+.reader-panel{background:var(--ui-chrome)}
+.reader-panel .topbar{border-radius:var(--radius-sm) var(--radius-sm) 0 0}
+
+/* on the home view the selected tab takes the page colour, so it flows into the page like it flows into the reader toolbar */
+
+/* one page surface: selected tab, reader toolbar and home background are the same colour; only the strip is darker */
+.workspace-tab{--tab-fill:var(--ui-bg)}
+.reader-panel .topbar,.reader-panel .pane-toolbar{background:var(--ui-bg)}
