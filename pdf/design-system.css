@@ -509,3 +509,13 @@ body:not(.zen) .reader-panel{grid-template-rows:41px minmax(0,1fr)}
 .app{background:var(--ui-chrome)}
 .workspace-body{background:var(--ui-bg);border-radius:var(--radius-sm) var(--radius-sm) 0 0}
 body[data-view=home] .workspace-stage{border-top-right-radius:var(--radius-sm);overflow:clip}
+
+/* sidebar navigation: one active style at every window width (was only ≥1200px; narrower windows fell back to an older plate + bar) */
+.workspace-sidebar .side-nav button{background:transparent}
+.workspace-sidebar .side-nav button>svg{height:35px;width:35px;padding:8px;border-radius:50%;corner-shape:round;flex:none}
+.workspace-sidebar .side-nav button.active{background:transparent;font-weight:800}
+.workspace-sidebar .side-nav button.active>svg{background:var(--ui-brand);color:#000000}
+.workspace-sidebar .side-nav button.active:before{display:none}
+.workspace-sidebar .side-nav button:hover{background:var(--ui-soft)}
+.tab-context-menu button[hidden]{display:none}
+.tab-context-menu [data-tab-command=duplicate]{border-bottom:1px solid var(--ui-line);border-radius:0 0 var(--radius-sm) var(--radius-sm);margin-bottom:4px}

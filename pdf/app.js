@@ -3227,19 +3227,58 @@ $('#tabList').addEventListener('keydown',event=>{
   else if(event.key==='Delete'&&event.target.dataset.tabId){event.preventDefault();enqueueWorkspace(()=>closeWorkspaceTab(event.target.dataset.tabId))}
 });
 $('#tabList').addEventListener('wheel',event=>{const list=event.currentTarget;if(list.scrollWidth>list.clientWidth&&Math.abs(event.deltaY)>Math.abs(event.deltaX)){event.preventDefault();list.scrollLeft+=event.deltaY;}},{passive:false});
+// Show a tab's document in both panes. "Its document" is what is being read: the visible side in single view,
+// otherwise the left one. Works again after switching to single view or swapping the other pane's file.
+async function showTabInDual(id){
+  const tab=workspace.tabs.find(item=>item.id===id);if(!tab)return;
+  if(workspace.active!==id)await activateWorkspaceTab(id);
+  const primarySide=appState.layout==='right'&&tab.sources.right?'right':tab.sources.left?'left':'right';
+  const primary=tab.sources[primarySide];if(!primary)return;
+  const otherSide=primarySide==='left'?'right':'left';
+  // Both panes must be visible before loading, otherwise a hidden pane never paints its first screen.
+  tab.mode='compare';tab.layout='dual';setLayout('dual',false);
+  if(tab.sources[otherSide]?.docId!==primary.docId){
+    if(panes[otherSide].file)await panes[otherSide].destroyDocument();
+    tab.sources[otherSide]={file:primary.file,docId:primary.docId,view:null};
+    await loadTabSource(tab,otherSide);
+  }
+  renderWorkspaceTabs();saveWorkspaceTabs();
+}
+// Duplicate a tab next to itself: same documents, layout, reading colours, page, scroll position and zoom.
+async function duplicateTab(id){
+  const source=workspace.tabs.find(item=>item.id===id);if(!source)return;
+  if(workspace.active===id)for(const side of ['left','right'])if(source.sources[side]&&panes[side].file)source.sources[side].view=viewOf(panes[side]);
+  const copy=createWorkspaceTab(source.mode);
+  workspace.tabs.splice(workspace.tabs.indexOf(copy),1);workspace.tabs.splice(workspace.tabs.indexOf(source)+1,0,copy);
+  copy.layout=workspace.active===id?appState.layout:source.layout;copy.readingMode=source.readingMode;
+  for(const side of ['left','right']){const src=source.sources[side];if(src)copy.sources[side]={file:src.file,docId:src.docId,view:src.view?structuredClone(src.view):null}}
+  await activateWorkspaceTab(copy.id);
+  renderWorkspaceTabs();saveWorkspaceTabs();
+}
 function setupTabContextMenu(){
   const menu=document.createElement('div');menu.id='tabContextMenu';menu.className='tab-context-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label','标签页操作');menu.hidden=true;$('.app').append(menu);
-  const labels=[['close','关闭标签'],['others','关闭其他标签'],['right','关闭右侧标签'],['reopen','重新打开已关闭标签']];
-  for(const [action,label] of labels){const button=document.createElement('button');button.setAttribute('role','menuitem');button.dataset.tabCommand=action;button.textContent=label;menu.append(button);}
+  // Document tabs get the full menu; the home tab only what applies to it (no dual view, nothing to close on itself).
+  const labels=[['dual','双栏显示文档','doc'],['duplicate','复制标签页面','doc'],['close','关闭标签','doc'],['others','关闭其他标签','doc'],['right','关闭右侧标签','doc'],['all','关闭全部标签','home'],['reopen','重新打开已关闭标签','both']];
+  for(const [action,label,scope] of labels){const button=document.createElement('button');button.setAttribute('role','menuitem');button.dataset.tabCommand=action;button.dataset.scope=scope;button.textContent=label;menu.append(button);}
   let target=null;
   $('#tabList').addEventListener('contextmenu',event=>{
-    const tab=event.target.closest('[data-tab-id]');if(!tab)return;
-    event.preventDefault();target=tab.dataset.tabId;
+    const tab=event.target.closest('[data-tab-id],#homeTab');if(!tab)return;
+    event.preventDefault();const home=tab.id==='homeTab';target=home?null:tab.dataset.tabId;
+    const model=home?null:workspace.tabs.find(item=>item.id===target);
+    for(const button of menu.querySelectorAll('[data-tab-command]'))button.hidden=!(button.dataset.scope==='both'||button.dataset.scope===(home?'home':'doc'));
     menu.querySelector('[data-tab-command="reopen"]').disabled=!workspace.closed.length;
-    menu.hidden=false;menu.style.left=`${Math.max(8,Math.min(event.clientX,innerWidth-224))}px`;menu.style.top=`${Math.max(8,Math.min(event.clientY,innerHeight-188))}px`;menu.querySelector('button').focus();
+    menu.querySelector('[data-tab-command="all"]').disabled=!workspace.tabs.length;
+    menu.querySelector('[data-tab-command="dual"]').disabled=!model||!(model.sources.left||model.sources.right);
+    menu.querySelector('[data-tab-command="duplicate"]').disabled=!model||!(model.sources.left||model.sources.right);
+    menu.hidden=false;
+    const w=menu.offsetWidth,h=menu.offsetHeight;
+    menu.style.left=`${Math.max(8,Math.min(event.clientX,innerWidth-w-8))}px`;menu.style.top=`${Math.max(8,Math.min(event.clientY,innerHeight-h-8))}px`;menu.querySelector('button:not([hidden]):not(:disabled)')?.focus();
   });
   menu.addEventListener('click',event=>{const command=event.target.closest('[data-tab-command]')?.dataset.tabCommand;if(!command)return;menu.hidden=true;const id=target;enqueueWorkspace(async()=>{
     if(command==='reopen'){await reopenClosedTab();return;}
+    if(command==='all'){for(const tab of [...workspace.tabs])await closeWorkspaceTab(tab.id);return;}
+    if(command==='dual'){await showTabInDual(id);return;}
+    if(command==='duplicate'){await duplicateTab(id);return;}
     if(command==='close'){await closeWorkspaceTab(id);return;}
     const index=workspace.tabs.findIndex(tab=>tab.id===id);if(index<0)return;
     const ids=workspace.tabs.filter((tab,i)=>command==='others'?tab.id!==id:i>index).map(tab=>tab.id);
