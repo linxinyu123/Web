@@ -2735,8 +2735,11 @@ function renderWorkspaceTabs(focusId = null) {
   syncPdfNavigator();
   if (focusId) (focusId === 'home' ? $('#homeTab') : document.getElementById(`tab-${focusId}`))?.focus({preventScroll:true});
   if (workspace.active) document.getElementById(`tab-${workspace.active}`)?.scrollIntoView({block:'nearest',inline:'nearest'});
-  tabDragHook?.(); labelAlignHook?.();
+  tabDragHook?.(); labelAlignHook?.(); markClippedTabTitles();
 }
+// Tab titles fade only when they are really cut off; re-checked whenever tab widths change.
+function markClippedTabTitles(){for(const span of document.querySelectorAll('#tabList .workspace-tab>span:not(.tab-close)'))span.classList.toggle('is-clipped',span.scrollWidth>span.clientWidth+1)}
+if('ResizeObserver' in window)new ResizeObserver(()=>markClippedTabTitles()).observe(document.querySelector('#tabList'));
 function viewOf(pane) {
   return { scale: pane.scale, zoomMode: pane.zoomMode, currentPage: pane.currentPage, scrollTop: pane.viewer.scrollTop, scrollLeft: pane.viewer.scrollLeft, anchor:pane.getScrollAnchor(), viewportRevision: 2 };
 }
@@ -3338,7 +3341,7 @@ function flipTabStrip(mutate,{enter=null,skip=null}={}){
   mutate();
   if(still)return;
   // An entering placeholder grows from zero width, so layout itself slides its neighbours — no extra transform.
-  if(enter){enter.animate([{maxWidth:'0px',minWidth:'0px',paddingLeft:'0px',paddingRight:'0px',opacity:0},{maxWidth:'224px',opacity:1}],{duration:TAB_MS,easing:TAB_EASE,id:'tab-flip'});return}
+  if(enter){enter.animate([{maxWidth:'0px',minWidth:'0px',paddingLeft:'0px',paddingRight:'0px',opacity:0},{maxWidth:'241px',opacity:1}],{duration:TAB_MS,easing:TAB_EASE,id:'tab-flip'});return}
   for(const node of list.children){
     if(node===skip||!before.has(node))continue;
     const dx=before.get(node)-node.getBoundingClientRect().left;

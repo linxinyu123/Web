@@ -328,7 +328,7 @@ button svg{display:block;flex-shrink:0;align-self:center}
 .tab-strip{padding-top:6px;gap:2px;align-items:flex-end}
 .tab-list{align-items:flex-end;gap:0;padding-inline:var(--radius-sm);margin-inline:calc(var(--radius-sm) * -1)}
 /* room for the active tab's concave feet on both ends of the scroller */
-.workspace-tab{--tab-fill:var(--ui-surface);--tab-r:var(--radius-sm);position:relative;isolation:isolate;flex:0 1 224px;width:224px;min-width:96px;max-width:224px;height:36px;align-self:flex-end;padding:0 10px 0 16px;gap:8px;border:0;border-radius:var(--tab-r) var(--tab-r) 0 0;background:transparent;color:var(--ui-muted);font-size:12px;font-weight:500;line-height:18px;transition:color .12s}
+.workspace-tab{--tab-fill:var(--ui-surface);--tab-r:var(--radius-sm);position:relative;isolation:isolate;flex:0 1 241px;width:241px;min-width:96px;max-width:241px;height:36px;align-self:flex-end;padding:0 10px 0 16px;gap:8px;border:0;border-radius:var(--tab-r) var(--tab-r) 0 0;background:transparent;color:var(--ui-muted);font-size:12px;font-weight:500;line-height:18px;transition:color .12s}
 .workspace-tab.home-tab{flex:none;width:auto;min-width:0;padding-right:16px}
 .workspace-tab>svg,.workspace-tab[aria-selected=true]>svg,.workspace-tab:not([aria-selected=true])>svg{width:16px;height:16px;padding:0;background:none;border-radius:0;color:currentColor;flex:none}
 /* separators */
@@ -361,7 +361,7 @@ button svg{display:block;flex-shrink:0;align-self:center}
 .tab-list:has(>.drop-ghost)>.workspace-tab[aria-selected=true]{background:transparent;color:var(--ui-muted);font-weight:500;z-index:auto}
 .tab-list:has(>.drop-ghost)>.workspace-tab[aria-selected=true]:before,.tab-list:has(>.drop-ghost)>.workspace-tab[aria-selected=true]:after,.tab-list:has(>.drop-ghost)>.workspace-tab[aria-selected=true] .tab-close{opacity:0}
 /* pane drop target */
-@media(max-width:650px){.workspace-tab{flex-basis:160px;min-width:72px;padding:0 6px 0 10px;gap:6px;font-size:11px}.workspace-tab.home-tab{padding-right:10px}}
+@media(max-width:650px){.workspace-tab{flex-basis:180px;min-width:72px;padding:0 6px 0 10px;gap:6px;font-size:11px}.workspace-tab.home-tab{padding-right:10px}}
 
 
 /* ── Responsive system ────────────────────────────────────────────────────
@@ -519,3 +519,9 @@ body[data-view=home] .workspace-stage{border-top-right-radius:var(--radius-sm);o
 .workspace-sidebar .side-nav button:hover{background:var(--ui-soft)}
 .tab-context-menu button[hidden]{display:none}
 .tab-context-menu [data-tab-command=duplicate]{border-bottom:1px solid var(--ui-line);border-radius:0 0 var(--radius-sm) var(--radius-sm);margin-bottom:4px}
+
+/* toggle switches: a true capsule track and a round knob (the global squircle corners squared the track off) */
+.global-tools button::after,.global-tools button::before{corner-shape:round}
+/* long tab titles fade out at the end, like Chrome, instead of an ellipsis */
+/* only a title that is actually cut off fades: the Chrome tab-title ramp measured from a reference: ~22px, slightly convex, 0 at the text edge (no hard edge); full titles (and 主页) are untouched */
+.workspace-tab>span.is-clipped{text-overflow:clip;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 22px),rgba(0,0,0,.82) calc(100% - 15.5px),rgba(0,0,0,.65) calc(100% - 13px),rgba(0,0,0,.4) calc(100% - 7px),rgba(0,0,0,.3) calc(100% - 4.5px),rgba(0,0,0,.15) calc(100% - 2px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 22px),rgba(0,0,0,.82) calc(100% - 15.5px),rgba(0,0,0,.65) calc(100% - 13px),rgba(0,0,0,.4) calc(100% - 7px),rgba(0,0,0,.3) calc(100% - 4.5px),rgba(0,0,0,.15) calc(100% - 2px),transparent)}
