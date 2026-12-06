@@ -2582,8 +2582,18 @@ async function openImageExport(){
   for(const tab of [active,...workspace.tabs].filter(Boolean))for(const side of ['left','right']){const source=tab.sources[side];if(source?.file&&!imageExport.sources.has(source.docId))imageExport.sources.set(source.docId,{...source,name:source.file.name});}
   for(const record of await dbGetDocs().catch(()=>[]))if(record.blob&&!imageExport.sources.has(record.id))imageExport.sources.set(record.id,{record,name:record.name});
   const select=$('#imageExportSource');select.replaceChildren();for(const [id,source]of imageExport.sources)select.append(new Option(source.name,id));if(!select.options.length)select.append(new Option('先选择一份 PDF',''));
-  select._customControl?.paint();setImageExportTarget(typeof window.showDirectoryPicker==='function'?'folder':'zip');$('#imageExportDialog').showModal();
+  select._customControl?.paint();await restoreExportFolder();setImageExportTarget(typeof window.showDirectoryPicker==='function'?'folder':'zip');$('#imageExportDialog').showModal();
   if(select.value)await loadImageExportSource(select.value);else updateImageExportDetails();
+}
+// The chosen folder survives reloads: its handle lives in a tiny database of its own (the document store is untouched).
+// Browsers ask once more for write permission after a restart; that prompt appears when the export starts.
+function exportFolderStore(mode,fn){return new Promise((resolve,reject)=>{const open=indexedDB.open('dualpdf-export-folder',1);open.onupgradeneeded=()=>open.result.createObjectStore('handles');open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,tx=db.transaction('handles',mode),req=fn(tx.objectStore('handles'));tx.oncomplete=()=>{db.close();resolve(req?.result)};tx.onerror=()=>{db.close();reject(tx.error)}}})}
+const saveExportFolder=folder=>exportFolderStore('readwrite',store=>store.put(folder,'last')).catch(()=>{});
+const loadExportFolder=()=>exportFolderStore('readonly',store=>store.get('last')).catch(()=>null);
+async function restoreExportFolder(){
+  if(imageExport.folder||typeof window.showDirectoryPicker!=='function')return;
+  const folder=await loadExportFolder();if(!folder||imageExport.folder)return;
+  imageExport.folder=folder;imageExport.folderIssue='';$('#chooseExportFolder').classList.remove('is-unavailable');$('#exportFolderName').textContent=folder.name;updateImageExportDetails();
 }
 function setImageExportTarget(mode){
   const supports=typeof window.showDirectoryPicker==='function';imageExport.target=mode==='folder'&&supports?'folder':'zip';
@@ -2596,8 +2606,8 @@ async function chooseImageExportFolder(){
   status.textContent=`请在 Downloads 中选择普通子文件夹，也可以新建“${name}”后选择。`;
   try{
     // Do not reuse a remembered sensitive directory from the old picker ID.
-    const folder=await window.showDirectoryPicker({mode:'readwrite',startIn:'downloads'});
-    imageExport.folder=folder;imageExport.folderIssue='';picker.classList.remove('is-unavailable');
+    const folder=await window.showDirectoryPicker({mode:'readwrite',startIn:imageExport.folder||'downloads'});
+    imageExport.folder=folder;saveExportFolder(folder);imageExport.folderIssue='';picker.classList.remove('is-unavailable');
     $('#exportFolderName').textContent=folder.name;
     status.textContent=`保存到 ${folder.name}${folder.name===name?'':' / '+name}，点击转换开始保存。`;
   }catch(error){
@@ -2669,7 +2679,7 @@ async function runImageExport(){
   }catch(error){
     if(!imageExport.cancelled&&imageExport.target==='folder'&&['NotAllowedError','SecurityError','NotFoundError','InvalidStateError'].includes(error.name)){
       imageExport.folder=null;imageExport.folderIssue='所选目录不可写入或权限已失效。请在 Downloads 中新建普通子文件夹，再选择该文件夹并允许保存。';
-      $('#exportFolderName').textContent='重新选择保存文件夹';$('#chooseExportFolder').classList.add('is-unavailable');
+      $('#exportFolderName').textContent='重新选择保存文件夹';if(['NotFoundError','InvalidStateError'].includes(error.name))exportFolderStore('readwrite',store=>store.delete('last')).catch(()=>{});$('#chooseExportFolder').classList.add('is-unavailable');
     }
     $('#imageExportStatus').textContent=imageExport.cancelled?(directory?`已取消，已保存 ${completed} 页。`:'已取消，未生成压缩包。'):`${imageExport.folderIssue||error.message||'转换失败'}${completed&&directory?` 已保存 ${completed} 页。`:''}`;
   }
