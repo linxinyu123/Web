@@ -93,6 +93,7 @@ video{width:100%;height:100%;display:block;object-fit:contain;background:#000}
 .panel{position:absolute;right:12px;bottom:84px;z-index:20;max-height:calc(100% - 96px);overflow:auto;overscroll-behavior:contain;padding:14px;border-radius:20px;background:rgba(255,248,251,.97);box-shadow:0 20px 48px rgba(0,0,0,.24);user-select:none}
 .panel.speed{width:150px;padding:8px}
 .panel.wide{width:min(420px,calc(100% - 24px))}
+#subPanel{width:min(350px,calc(100% - 24px))}
 .panel-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px;font-size:13px}
 .panel-head strong{color:var(--brand-3);font-size:16px;white-space:nowrap}
 .panel-head span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
@@ -105,6 +106,8 @@ video{width:100%;height:100%;display:block;object-fit:contain;background:#000}
 .slider-row input{width:100%;accent-color:var(--brand);cursor:pointer}
 select{border:1px solid var(--line);border-radius:10px;padding:5px 8px;background:#fff;color:var(--text);font-size:13px}
 .hint{color:var(--sub);font-size:12px;line-height:1.6}
+.text-input{flex:1;min-width:110px;border:1px solid var(--line);border-radius:10px;padding:5px 8px;background:#fff;color:var(--text);font-size:13px;user-select:text}
+input[type=color]{width:34px;height:28px;padding:0;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}
 
 /* ---------- 工具栏 / 状态栏 ---------- */
 .toolbar,.outside-bar{margin-top:12px;padding:9px 14px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(255,250,252,.82);border:1px solid rgba(255,255,255,.7);border-radius:16px;color:var(--sub);font-size:13px}
@@ -246,7 +249,39 @@ select{border:1px solid var(--line);border-radius:10px;padding:5px 8px;backgroun
                   <option value="shift_jis">日文 Shift_JIS</option>
                 </select>
               </div>
-              <div class="hint">正数 = 字幕延后。快捷键：Z / X 调偏移，C 显示或隐藏。字幕字体使用本机已安装的字体。</div>
+              <label class="slider-row"><span>字幕大小</span><input data-sub="scale" data-div="100" type="range" min="50" max="250" step="5"><span></span></label>
+              <label class="slider-row"><span>上下位置</span><input data-sub="y" data-div="100" type="range" min="-80" max="30" step="1"><span></span></label>
+              <label class="slider-row"><span>左右位置</span><input data-sub="x" data-div="100" type="range" min="-40" max="40" step="1"><span></span></label>
+              <label class="slider-row"><span>不透明度</span><input data-sub="opacity" data-div="100" type="range" min="20" max="100" step="1"><span></span></label>
+              <label class="slider-row"><span>描边粗细</span><input data-sub="outline" type="range" min="-1" max="10" step="0.5"><span></span></label>
+              <label class="slider-row"><span>阴影</span><input data-sub="shadow" type="range" min="-1" max="8" step="0.5"><span></span></label>
+              <div class="row">
+                <label for="subFont">字体</label>
+                <select id="subFont" data-sub="font">
+                  <option value="">跟随字幕文件</option>
+                  <option value="SimHei">黑体</option>
+                  <option value="Microsoft YaHei">微软雅黑</option>
+                  <option value="PingFang SC">苹方</option>
+                  <option value="SimSun">宋体</option>
+                  <option value="KaiTi">楷体</option>
+                  <option value="FangSong">仿宋</option>
+                </select>
+                <input class="text-input" id="subFontCustom" type="text" placeholder="或输入本机字体名" aria-label="自定义字体">
+              </div>
+              <div class="row">
+                <label for="subBold">粗细</label>
+                <select id="subBold" data-sub="bold">
+                  <option value="">跟随字幕文件</option>
+                  <option value="on">加粗</option>
+                  <option value="off">常规</option>
+                </select>
+              </div>
+              <div class="row">
+                <span>文字颜色</span><input data-sub="color" type="color" aria-label="文字颜色"><button class="pill" data-sub-clear="color">原色</button>
+                <span>描边颜色</span><input data-sub="outlineColor" type="color" aria-label="描边颜色"><button class="pill" data-sub-clear="outlineColor">原色</button>
+              </div>
+              <div class="row"><button class="pill" id="subStyleReset">字幕样式恢复原样</button></div>
+              <div class="hint">偏移为正数 = 字幕延后。快捷键：Z / X 调偏移，C 显示或隐藏。位置调节会整体移动全部字幕；字体需本机已安装。</div>
             </div>
           </div>
 
@@ -259,6 +294,7 @@ select{border:1px solid var(--line);border-radius:10px;padding:5px 8px;backgroun
                 <button class="pill" data-filter="bottom">底部</button>
                 <button class="pill" data-flag="preserveColor">彩色</button>
                 <button class="pill" data-flag="smartOverlap">防重叠</button>
+                <button class="pill" data-flag="followSub" title="加载了字幕时，弹幕沿用它的字号、字体和描边">跟随字幕样式</button>
               </div>
               <label class="slider-row"><span>显示区域</span><input data-range="region" type="range" min="25" max="100" step="25"><span></span></label>
               <label class="slider-row"><span>不透明度</span><input data-range="opacity" type="range" min="10" max="100" step="1"><span></span></label>
@@ -360,9 +396,15 @@ const CONFIG = {
   VOLUME_KEY: 'enterpriseDanmakuPlayerVolume',
   RESUME_KEY: 'enterpriseDanmakuPlayerResume',
   SPEEDS: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2],
+  SUB_STYLE_KEY: 'enterpriseDanmakuPlayerSubStyle',
+  // 字幕样式：null / 空 / -1 表示跟随字幕文件本身
+  SUB_STYLE: { scale: 1, x: 0, y: 0, opacity: 1, font: '', bold: '', color: '', outlineColor: '', outline: -1, shadow: -1 },
+  // 弹幕默认排版（常见 ASS 弹幕规格：1080p 画面下 黑体 38，细描边）
+  LOOK: { size: 38 / 1080, font: 'SimHei', bold: false, outline: 1.3 / 1080, outlineColor: 0 },
   DEFAULTS: {
-    enabled: true, opacity: 1, scale: 1.1, region: 1, speed: 1, density: 0.9,
-    smartOverlap: true, preserveColor: true,
+    v: 2,
+    enabled: true, opacity: 1, scale: 1, region: 1, speed: 1, density: 0.9,
+    smartOverlap: true, preserveColor: true, followSub: true,
     filters: { scroll: true, top: true, bottom: true }
   },
   SCROLL_SEC: 8.2,
@@ -419,7 +461,10 @@ function loadSettings() {
   const saved = store.get(CONFIG.PREFS_KEY, {}) || {};
   const num = (k, min, max) => Number.isFinite(saved[k]) ? clamp(saved[k], min, max) : CONFIG.DEFAULTS[k];
   const bool = (obj, k, d) => typeof obj?.[k] === 'boolean' ? obj[k] : d;
+  if (saved.v !== 2) delete saved.scale; // 旧版字号基准不同，不沿用
   return {
+    v: 2,
+    followSub: bool(saved, 'followSub', true),
     enabled: bool(saved, 'enabled', true),
     smartOverlap: bool(saved, 'smartOverlap', true),
     preserveColor: bool(saved, 'preserveColor', true),
@@ -501,45 +546,146 @@ function parseXmlDanmaku(source) {
   return items;
 }
 
-function parseAssDanmaku(source) {
-  const items = [];
-  const styles = {};
-  let section = '', format = [], playResY = 1080;
-  const split = (line) => {
-    const parts = line.split(',');
-    return parts.length > format.length ? [...parts.slice(0, format.length - 1), parts.slice(format.length - 1).join(',')] : parts;
-  };
-  const toObject = (line) => {
-    const values = split(line);
-    return Object.fromEntries(format.map((k, i) => [k, (values[i] || '').trim()]));
-  };
-  const seconds = (t) => String(t).split(':').reduce((acc, v) => acc * 60 + Number(v), 0);
-  const rgb = (c) => {
-    const hex = String(c || '').replace(/[&H]/gi, '').padStart(6, '0').slice(-6);
-    const v = parseInt(hex, 16);
-    return Number.isNaN(v) ? 0xFFFFFF : ((v & 0xFF) << 16) | (v & 0xFF00) | (v >> 16);
-  };
-  for (const raw of source.split(/\r?\n/)) {
-    const line = raw.trim();
-    if (line.startsWith('[')) { section = line; continue; }
-    if (line.startsWith('PlayResY:')) playResY = Number(line.slice(9)) || playResY;
-    else if (line.startsWith('Format:')) format = line.slice(7).split(',').map((v) => v.trim());
-    else if (line.startsWith('Style:') && /Styles/i.test(section)) {
-      const s = toObject(line.slice(6).trim()); styles[s.Name] = s;
-    } else if (line.startsWith('Dialogue:')) {
-      const e = toObject(line.slice(9).trim());
-      const style = styles[e.Style] || {};
-      const tags = (e.Text || '').match(/\{[^}]*\}/g)?.join('') || '';
-      const text = (e.Text || '').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, ' ').replace(/\\h/g, ' ');
-      const move = tags.match(/\\move\(\s*([-\d.]+)\s*,[^,]+,\s*([-\d.]+)/);
-      const pos = tags.match(/\\pos\([^,]+,\s*([-\d.]+)/);
-      const align = Number(tags.match(/\\an(\d)/)?.[1] || style.Alignment || 2);
-      const type = move ? (Number(move[2]) > Number(move[1]) ? 'reverse' : 'scroll')
-        : pos ? (Number(pos[1]) < playResY / 2 ? 'top' : 'bottom')
-        : align >= 7 ? 'top' : 'bottom';
-      const color = rgb(tags.match(/\\1?c(&H[0-9a-f]+)/i)?.[1] || style.PrimaryColour || '&HFFFFFF');
-      makeItem(items, seconds(e.Start), type, 25, color, 0, text);
+/** 拆解 ASS：保留原始行，便于改写样式后原样拼回 */
+function readAss(text) {
+  const doc = { lines: text.replace(/^\uFEFF/, '').split(/\r?\n/), info: {}, styles: [], events: [] };
+  let section = '', format = [];
+  doc.lines.forEach((raw, index) => {
+    const line = raw.trimStart();
+    if (line.startsWith('[')) { section = line.trim().toLowerCase(); return; }
+    const colon = line.indexOf(':');
+    if (colon < 0 || line.startsWith(';')) return;
+    const key = line.slice(0, colon);
+    const rest = line.slice(colon + 1).trimStart();
+    if (section === '[script info]') doc.info[key] = rest.trim();
+    else if (key === 'Format') format = rest.split(',').map((v) => v.trim());
+    else if (key === 'Style' || key === 'Dialogue') {
+      const parts = rest.split(',');
+      const values = {};
+      format.forEach((name, i) => {
+        // 最后一列（Text）里允许出现逗号
+        values[name] = i === format.length - 1 ? parts.slice(i).join(',') : (parts[i] || '').trim();
+      });
+      (key === 'Style' ? doc.styles : doc.events).push({ index, key, format, values });
     }
+  });
+  return doc;
+}
+
+/** ASS 的 &HAABBGGRR 与 0xRRGGBB 互转 */
+function assToRgb(value, fallback = 0xFFFFFF) {
+  const hex = String(value || '').replace(/[&H]/gi, '');
+  if (!hex) return fallback;
+  const v = parseInt(hex.slice(-6), 16);
+  return Number.isNaN(v) ? fallback : ((v & 0xFF) << 16) | (v & 0xFF00) | ((v >> 16) & 0xFF);
+}
+
+function cssToAssColor(css, previous) {
+  const alpha = String(previous || '').replace(/[&H]/gi, '').padStart(8, '0').slice(-8, -6);
+  return `&H${alpha}${css.slice(5, 7)}${css.slice(3, 5)}${css.slice(1, 3)}`.toUpperCase();
+}
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+/** 按用户设置改写字幕：同时处理 Style 行和行内覆盖标签 */
+function restyleAss(text, s, videoHeight) {
+  const untouched = s.scale === 1 && !s.font && !s.bold && !s.color && !s.outlineColor && s.outline < 0 && s.shadow < 0;
+  if (untouched) return text;
+  const doc = readAss(text);
+  const unit = (Number(doc.info.PlayResY) || videoHeight || 1080) / 1080;
+  const write = (row) => {
+    doc.lines[row.index] = `${row.key}: ${row.format.map((name) => row.values[name]).join(',')}`;
+  };
+  for (const row of doc.styles) {
+    const v = row.values;
+    v.Fontsize = round2(Number(v.Fontsize) * s.scale);
+    v.Outline = s.outline >= 0 ? round2(s.outline * unit) : round2(Number(v.Outline) * s.scale);
+    v.Shadow = s.shadow >= 0 ? round2(s.shadow * unit) : round2(Number(v.Shadow) * s.scale);
+    if (s.font) v.Fontname = s.font;
+    if (s.bold) v.Bold = s.bold === 'on' ? -1 : 0;
+    if (s.color) v.PrimaryColour = cssToAssColor(s.color, v.PrimaryColour);
+    if (s.outlineColor) v.OutlineColour = cssToAssColor(s.outlineColor, v.OutlineColour);
+    write(row);
+  }
+  const scaleTag = (all, tag, n) => `\\${tag}${round2(Number(n) * s.scale)}`;
+  for (const row of doc.events) {
+    row.values.Text = (row.values.Text || '').replace(/\{[^}]*\}/g, (block) => {
+      let out = block.replace(/\\(fs)(\d+(?:\.\d+)?)/g, scaleTag);
+      out = s.outline >= 0 ? out.replace(/\\[xy]?bord[\d.]*/g, '') : out.replace(/\\([xy]?bord)(\d+(?:\.\d+)?)/g, scaleTag);
+      out = s.shadow >= 0 ? out.replace(/\\[xy]?shad-?[\d.]*/g, '') : out.replace(/\\([xy]?shad)(-?\d+(?:\.\d+)?)/g, scaleTag);
+      if (s.font) out = out.replace(/\\fn[^\\})]*/g, '');
+      if (s.bold) out = out.replace(/\\b\d+/g, '');
+      if (s.color) out = out.replace(/\\1?c(?=[&\\})])(&H?[0-9a-fA-F]*&?)?/g, '');
+      if (s.outlineColor) out = out.replace(/\\3c(&H?[0-9a-fA-F]*&?)?/g, '');
+      return out;
+    });
+    write(row);
+  }
+  if (s.outline >= 0 || s.shadow >= 0) {
+    // 让手动设置的描边/阴影随画面缩放
+    doc.lines = doc.lines.filter((l) => !/^\s*ScaledBorderAndShadow\s*:/i.test(l));
+    const at = doc.lines.findIndex((l) => /^\s*\[Script Info\]/i.test(l));
+    doc.lines.splice(at + 1, 0, 'ScaledBorderAndShadow: yes');
+  }
+  return doc.lines.join('\n');
+}
+
+/** 取字幕里使用最多的样式，作为弹幕的排版参考 */
+function lookFromAss(text, videoHeight) {
+  const doc = readAss(text);
+  const used = {};
+  for (const e of doc.events) used[e.values.Style] = (used[e.values.Style] || 0) + 1;
+  const name = Object.keys(used).sort((a, b) => used[b] - used[a])[0];
+  const style = (doc.styles.find((r) => r.values.Name === name) || doc.styles[0])?.values;
+  if (!style || !(Number(style.Fontsize) > 0)) return null;
+  const resY = Number(doc.info.PlayResY) || videoHeight || 1080;
+  return {
+    exact: true, // 字体回退方式与字幕渲染器保持一致
+    size: Number(style.Fontsize) / resY,
+    font: style.Fontname.replace(/^@/, ''),
+    bold: Number(style.Bold) !== 0,
+    outline: (Number(style.Outline) || 0) / resY,
+    outlineColor: assToRgb(style.OutlineColour, 0)
+  };
+}
+
+/** ASS 弹幕：保留文件里的坐标、字号和字体，按原样摆放 */
+function parseAssDanmaku(source) {
+  const doc = readAss(source);
+  const resY = Number(doc.info.PlayResY) || 1080;
+  const resX = Number(doc.info.PlayResX) || Math.round(resY * 16 / 9);
+  const styles = Object.fromEntries(doc.styles.map((r) => [r.values.Name, r.values]));
+  const seconds = (t) => String(t).split(':').reduce((acc, v) => acc * 60 + Number(v), 0);
+  const numbers = (m) => m && m[1].split(',').map(Number);
+  const items = [];
+  for (const { values: e } of doc.events) {
+    const style = styles[e.Style] || styles.Default || {};
+    const tags = (e.Text || '').match(/\{[^}]*\}/g)?.join('') || '';
+    if (/\\p[1-9]/.test(tags)) continue; // 矢量绘图不是弹幕
+    const text = (e.Text || '').replace(/\{[^}]*\}/g, '').replace(/\\[Nnh]/g, ' ');
+    const move = numbers(tags.match(/\\move\(([^)]*)\)/));
+    const pos = numbers(tags.match(/\\pos\(([^)]*)\)/));
+    const an = Number(tags.match(/\\an([1-9])/)?.[1] || style.Alignment || 2);
+    const type = move ? (move[2] > move[0] ? 'reverse' : 'scroll')
+      : pos ? (pos[1] < resY / 2 ? 'top' : 'bottom')
+      : an >= 7 ? 'top' : 'bottom';
+    const color = assToRgb(tags.match(/\\1?c(&H[0-9a-f]+)/i)?.[1] || style.PrimaryColour);
+    const before = items.length;
+    makeItem(items, seconds(e.Start), type, 25, color, 0, text);
+    if (items.length === before) continue;
+    const point = move || (pos && [pos[0], pos[1], pos[0], pos[1]]);
+    items[before].ass = {
+      resX, resY, an, exact: true,
+      duration: Math.max(0.5, seconds(e.End) - seconds(e.Start)) || CONFIG.SCROLL_SEC,
+      point: point || null,
+      t1: move?.length > 4 ? move[4] / 1000 : 0,
+      t2: move?.length > 5 ? move[5] / 1000 : 0,
+      size: Number(tags.match(/\\fs(\d+(?:\.\d+)?)/)?.[1] || style.Fontsize || 38) / resY,
+      font: (tags.match(/\\fn([^\\}]+)/)?.[1] || style.Fontname || CONFIG.LOOK.font).replace(/^@/, ''),
+      bold: Number(style.Bold || 0) !== 0,
+      outline: Number(style.Outline ?? 1.3) / resY,
+      outlineColor: assToRgb(style.OutlineColour, 0)
+    };
   }
   return items;
 }
@@ -575,7 +721,9 @@ class DanmakuEngine {
     this.dirty = true;
     this.count = -1; this.countStamp = 0;
     this.frame = this.frame.bind(this);
-    this.font = '"Microsoft YaHei","PingFang SC","Hiragino Sans GB",sans-serif';
+    this.subLook = null;
+    this.ratios = new Map();
+    this.maxOwnDuration = 0;
 
     new ResizeObserver(() => this.resize()).observe(canvas);
     const wake = () => this.wake();
@@ -583,11 +731,20 @@ class DanmakuEngine {
     video.addEventListener('seeking', () => this.invalidate());
     video.addEventListener('seeked', () => this.invalidate());
     video.addEventListener('emptied', () => this.invalidate());
+    video.addEventListener('loadedmetadata', () => this.invalidate());
+    video.addEventListener('resize', () => this.invalidate());
     this.applyOpacity();
   }
 
   setItems(items) {
     this.items = items;
+    this.maxOwnDuration = items.reduce((max, item) => Math.max(max, item.ass?.duration || 0), 0);
+    this.invalidate();
+  }
+
+  setLook(look) {
+    if (JSON.stringify(look) === JSON.stringify(this.subLook)) return;
+    this.subLook = look;
     this.invalidate();
   }
 
@@ -668,15 +825,17 @@ class DanmakuEngine {
   rebuild(t) {
     this.dirty = false;
     this.active.length = 0;
-    const h = this.height * this.settings.region;
-    this.fontScale = clamp(this.width / 960, 0.62, 1.5);
-    this.laneHeight = Math.ceil(this.fontSize({ size: 25 }) * 1.25);
-    this.laneCount = Math.max(1, Math.floor((h - 4) / this.laneHeight));
+    // 与字幕一致：一切以视频画面（不含黑边）为基准
+    const vw = this.video.videoWidth || 16, vh = this.video.videoHeight || 9;
+    const fit = Math.min(this.width / vw, this.height / vh);
+    const w = vw * fit, h = vh * fit;
+    this.pic = { x: (this.width - w) / 2, y: (this.height - h) / 2, w, h };
+    this.look = (this.settings.followSub && this.subLook) || CONFIG.LOOK;
+    this.laneHeight = this.lineHeight(this.look.size);
+    this.laneCount = Math.max(1, Math.floor(h * this.settings.region / this.laneHeight));
     this.lanes = { scroll: [], reverse: [], top: [], bottom: [] };
-    const window_ = Math.max(CONFIG.SCROLL_SEC / this.settings.speed, CONFIG.FIXED_SEC);
-    this.cursor = lowerBound(this.items, t - window_);
-    const end = lowerBound(this.items, t);
-    this.cursor = Math.max(this.cursor, end - 400);
+    const back = Math.max(CONFIG.SCROLL_SEC, CONFIG.FIXED_SEC, this.maxOwnDuration) / Math.min(1, this.settings.speed);
+    this.cursor = Math.max(lowerBound(this.items, t - back), lowerBound(this.items, t) - 400);
     this.spawnUntil(t);
   }
 
@@ -685,8 +844,28 @@ class DanmakuEngine {
     while (this.cursor < items.length && items[this.cursor].time <= t) this.spawn(items[this.cursor++], t);
   }
 
-  fontSize(item) {
-    return Math.round(clamp(item.size * this.settings.scale * 1.1 * this.fontScale, 12, 72));
+  /** 一行的像素高度（等同 ASS 的 Fontsize）；小屏设下限保证能看清 */
+  lineHeight(sizeRatio) {
+    return Math.round(Math.max(14 * this.settings.scale, sizeRatio * this.pic.h * this.settings.scale));
+  }
+
+  /** exact：只写字体名，缺字体时和字幕一样交给浏览器处理；默认规格则给一串黑体备选 */
+  family(font, exact) {
+    const name = `"${String(font || '').replace(/["\\]/g, '')}"`;
+    return exact ? name : `${name},"黑体","Heiti SC","PingFang SC","Microsoft YaHei",sans-serif`;
+  }
+
+  /** ASS 字号指整行高度，换算成 CSS font-size（与字幕渲染器同一算法） */
+  cssSize(lineHeight, { font, bold, exact }) {
+    const key = `${exact}|${font}`;
+    let ratio = this.ratios.get(key);
+    if (!ratio) {
+      this.measureCtx.font = `200px ${this.family(font, exact)}`;
+      const m = this.measureCtx.measureText('');
+      ratio = (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent) / 200 || 1.17;
+      this.ratios.set(key, ratio);
+    }
+    return Math.max(9, round2(lineHeight / ratio));
   }
 
   passes(item) {
@@ -696,12 +875,12 @@ class DanmakuEngine {
     return (Math.imul(item.id + 1, 2654435761) >>> 0) % 100 < this.settings.density * 100;
   }
 
-  textWidth(text, size) {
-    const key = size + '|' + text;
+  textWidth(text, font) {
+    const key = font + '|' + text;
     let w = this.widths.get(key);
     if (w === undefined) {
-      this.measureCtx.font = `700 ${size}px ${this.font}`;
-      w = Math.ceil(this.measureCtx.measureText(text).width) + 6;
+      this.measureCtx.font = font;
+      w = Math.ceil(this.measureCtx.measureText(text).width);
       if (this.widths.size > 4000) this.widths.clear();
       this.widths.set(key, w);
     }
@@ -710,22 +889,39 @@ class DanmakuEngine {
 
   spawn(item, t) {
     if (!this.passes(item)) return;
+    const own = item.ass;
+    const look = own || this.look;
     const fixed = item.type === 'top' || item.type === 'bottom';
-    const duration = fixed ? CONFIG.FIXED_SEC : CONFIG.SCROLL_SEC / this.settings.speed;
+    const duration = own ? (fixed ? own.duration : own.duration / this.settings.speed)
+      : fixed ? CONFIG.FIXED_SEC : CONFIG.SCROLL_SEC / this.settings.speed;
     if (t - item.time >= duration) return;
+    if (own?.point && own.point[1] > own.resY * this.settings.region) return;
     const limit = this.width < 700 ? 40 : 90;
     if (this.active.length >= limit) this.prune(t);
     if (this.active.length >= limit) return;
 
-    const size = this.fontSize(item);
+    const height = this.lineHeight(own ? own.size : look.size * item.size / 25);
+    const size = this.cssSize(height, look);
+    const font = `${look.bold ? 700 : 400} ${size}px ${this.family(look.font, look.exact)}`;
     const text = item.text.replace(/\s*\n\s*/g, ' ');
-    const width = this.textWidth(text, size);
-    const height = Math.ceil(size * 1.25);
-    const span = Math.min(this.laneCount, Math.max(1, Math.round(height / this.laneHeight)));
-    const lane = this.takeLane(item, width, duration, span);
-    if (lane < 0) return;
+    const width = this.textWidth(text, font);
+    const stroke = look.outline > 0 ? Math.max(1, look.outline * this.pic.h * this.settings.scale) : 0;
     const color = this.settings.preserveColor ? item.color : 0xFFFFFF;
-    this.active.push({ text, size, width, height, color, lane, type: item.type, start: item.time, duration });
+    const a = { text, font, size, width, height, color, stroke, strokeColor: look.outlineColor, type: item.type, start: item.time, duration, lane: 0, point: null };
+    if (own?.point) {
+      // 文件自带坐标：不参与轨道分配
+      const sx = this.pic.w / own.resX, sy = this.pic.h / own.resY;
+      const [x1, y1, x2, y2] = own.point;
+      a.point = [x1 * sx, y1 * sy, x2 * sx, y2 * sy];
+      a.an = own.an;
+      a.t1 = own.t1 / this.settings.speed;
+      a.t2 = own.t2 ? own.t2 / this.settings.speed : duration;
+    } else {
+      const span = Math.min(this.laneCount, Math.max(1, Math.round(height / this.laneHeight)));
+      a.lane = this.takeLane(item, width, duration, span);
+      if (a.lane < 0) return;
+    }
+    this.active.push(a);
   }
 
   /** 滚动弹幕：前一条尾部已完全入场，且新的一条追不上它，才复用轨道 */
@@ -733,7 +929,7 @@ class DanmakuEngine {
     const fixed = item.type === 'top' || item.type === 'bottom';
     const lanes = this.lanes[item.type];
     const start = item.time;
-    const W = this.width;
+    const W = this.pic.w;
     const free = (prev) => {
       if (!prev) return true;
       if (fixed) return start >= prev.start + prev.duration;
@@ -762,55 +958,76 @@ class DanmakuEngine {
   }
 
   sprite(a) {
-    const key = `${a.size}|${a.color}|${this.dpr}|${a.text}`;
+    const key = `${a.font}|${a.color}|${a.stroke}|${a.strokeColor}|${this.dpr}|${a.text}`;
     let sprite = this.sprites.get(key);
     if (sprite) return sprite;
     if (this.budget <= 0) return null; // 单帧限量栅格化，避免弹幕爆发时掉帧
     this.budget--;
+    const hex = (n) => '#' + (n & 0xFFFFFF).toString(16).padStart(6, '0');
+    const pad = Math.ceil(a.stroke) + 2;
     const canvas = document.createElement('canvas');
-    canvas.width = Math.min(4096, Math.ceil(a.width * this.dpr));
-    canvas.height = Math.ceil((a.height + 4) * this.dpr);
+    canvas.width = Math.min(4096, Math.ceil((a.width + pad * 2) * this.dpr));
+    canvas.height = Math.ceil((a.height + pad * 2) * this.dpr);
     const c = canvas.getContext('2d');
     c.scale(this.dpr, this.dpr);
-    c.font = `700 ${a.size}px ${this.font}`;
+    c.font = a.font;
     c.textBaseline = 'middle';
     c.lineJoin = 'round';
-    c.lineWidth = Math.max(2, a.size / 10);
-    c.strokeStyle = a.color === 0 ? 'rgba(255,255,255,.9)' : 'rgba(0,0,0,.85)';
-    c.fillStyle = '#' + (a.color & 0xFFFFFF).toString(16).padStart(6, '0');
-    c.strokeText(a.text, 3, a.height / 2 + 2);
-    c.fillText(a.text, 3, a.height / 2 + 2);
-    this.sprites.set(key, canvas);
+    if (a.stroke) {
+      c.lineWidth = a.stroke * 2;
+      // 黑色文字配白边，避免糊成一团
+      c.strokeStyle = a.color === 0 && a.strokeColor === 0 ? '#fff' : hex(a.strokeColor);
+      c.strokeText(a.text, pad, pad + a.height / 2);
+    }
+    c.fillStyle = hex(a.color);
+    c.fillText(a.text, pad, pad + a.height / 2);
+    sprite = { canvas, pad };
+    this.sprites.set(key, sprite);
     this.spritePixels += canvas.width * canvas.height;
     // 缓存上限约 8M 像素（~32MB）
     for (const [k, old] of this.sprites) {
       if (this.spritePixels <= 8e6) break;
-      this.spritePixels -= old.width * old.height;
+      this.spritePixels -= old.canvas.width * old.canvas.height;
       this.sprites.delete(k);
     }
-    return canvas;
+    return sprite;
+  }
+
+  /** 弹幕左上角在画面内的坐标 */
+  place(a, t) {
+    const elapsed = Math.max(0, t - a.start);
+    const { w: W, h: H } = this.pic;
+    if (a.point) {
+      const [x1, y1, x2, y2] = a.point;
+      const m = clamp((elapsed - a.t1) / Math.max(0.01, a.t2 - a.t1), 0, 1);
+      const col = (a.an - 1) % 3, row = Math.floor((a.an - 1) / 3);
+      return [x1 + (x2 - x1) * m - a.width * col / 2, y1 + (y2 - y1) * m - a.height * (1 - row / 2)];
+    }
+    const progress = elapsed / a.duration;
+    const y = a.lane * this.laneHeight;
+    if (a.type === 'scroll') return [W - progress * (W + a.width), y];
+    if (a.type === 'reverse') return [progress * (W + a.width) - a.width, y];
+    if (a.type === 'bottom') return [(W - a.width) / 2, Math.max(0, H * this.settings.region - a.height - y)];
+    return [(W - a.width) / 2, y];
   }
 
   draw(t) {
-    const { ctx, dpr, width: W } = this;
-    const bottom = this.height * this.settings.region;
+    const { ctx, dpr, pic } = this;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.prune(t);
     this.budget = 10;
     this.pending = false;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(pic.x * dpr, pic.y * dpr, pic.w * dpr, pic.h * dpr);
+    ctx.clip();
     for (const a of this.active) {
-      const img = this.sprite(a);
-      if (!img) { this.pending = true; continue; }
-      const progress = Math.max(0, (t - a.start) / a.duration);
-      let x, y = 4 + a.lane * this.laneHeight;
-      if (a.type === 'scroll') x = W - progress * (W + a.width);
-      else if (a.type === 'reverse') x = progress * (W + a.width) - a.width;
-      else {
-        x = (W - a.width) / 2;
-        if (a.type === 'bottom') y = Math.max(0, bottom - a.height - 8 - a.lane * this.laneHeight);
-      }
-      ctx.drawImage(img, Math.round(x * dpr), Math.round(y * dpr));
+      const s = this.sprite(a);
+      if (!s) { this.pending = true; continue; }
+      const [x, y] = this.place(a, t);
+      ctx.drawImage(s.canvas, Math.round((pic.x + x - s.pad) * dpr), Math.round((pic.y + y - s.pad) * dpr));
     }
+    ctx.restore();
   }
 }
 
@@ -1150,9 +1367,16 @@ class MediaController {
 
 /* ============ 7. ASS 字幕 ============ */
 class SubtitleController {
-  constructor(video, layer) {
+  constructor(video, layer, onLook) {
     this.video = video;
     this.layer = layer;
+    this.onLook = onLook;
+    this.remountTimer = 0;
+    this.style = { ...CONFIG.SUB_STYLE };
+    const saved = store.get(CONFIG.SUB_STYLE_KEY, {}) || {};
+    for (const [k, d] of Object.entries(CONFIG.SUB_STYLE)) {
+      if (typeof saved[k] === typeof d && (typeof d !== 'number' || Number.isFinite(saved[k]))) this.style[k] = saved[k];
+    }
     this.ass = null;
     this.file = null;
     this.text = '';
@@ -1163,6 +1387,23 @@ class SubtitleController {
       window.__assRate = video.playbackRate;
       this.layer.getAnimations({ subtree: true }).forEach((a) => { a.playbackRate = video.playbackRate; });
     });
+    this.applyLayer();
+  }
+
+  /** 位置和透明度直接作用在图层上，无需重新解析 */
+  applyLayer() {
+    const { x, y, opacity } = this.style;
+    this.layer.style.transform = x || y ? `translate(${x * 100}%, ${y * 100}%)` : '';
+    this.layer.style.opacity = String(opacity);
+  }
+
+  setStyle(patch) {
+    Object.assign(this.style, patch);
+    store.set(CONFIG.SUB_STYLE_KEY, this.style);
+    this.applyLayer();
+    if (Object.keys(patch).every((k) => k === 'x' || k === 'y' || k === 'opacity')) return;
+    clearTimeout(this.remountTimer); // 拖动滑块时合并重建
+    this.remountTimer = setTimeout(() => this.mount(), 120);
   }
 
   async load(file, encoding = 'auto') {
@@ -1182,11 +1423,14 @@ class SubtitleController {
   mount() {
     this.unmount();
     if (!this.text || !window.ASS) return;
-    this.ass = new window.ASS(this.text, this.video, { container: this.layer });
+    const styled = restyleAss(this.text, this.style, this.video.videoHeight);
+    this.ass = new window.ASS(styled, this.video, { container: this.layer });
+    // 弹幕只参照文件本身的样式；手动调字幕不会连带改弹幕
+    this.onLook(lookFromAss(this.text, this.video.videoHeight));
     this.ass.delay = this.delay;
     if (!this.visible) this.ass.hide();
     // 播放中途加载时，通知渲染器开始逐帧更新
-    if (!this.video.paused) this.video.dispatchEvent(new Event('playing'));
+    if (!this.video.paused && this.video.readyState >= 3) this.video.dispatchEvent(new Event('playing'));
   }
 
   unmount() {
@@ -1196,7 +1440,9 @@ class SubtitleController {
   }
 
   remove() {
+    clearTimeout(this.remountTimer);
     this.unmount();
+    this.onLook(null);
     this.file = null;
     this.text = '';
     this.delay = 0;
@@ -1248,7 +1494,7 @@ class PlayerApp {
 
     this.engine = new DanmakuEngine(this.video, el.dmCanvas, this.settings, (n) => { el.dmActive.textContent = `屏上 ${n} 条`; });
     this.list = new VirtualList(el.listViewport, el.listSpacer, el.listSummary, (item) => { this.video.currentTime = item.time; });
-    this.subs = new SubtitleController(this.video, el.subLayer);
+    this.subs = new SubtitleController(this.video, el.subLayer, (look) => this.engine.setLook(look));
     this.media = new MediaController(this.video, {
       notify: (msg) => this.toast(msg),
       fatal: (title, text) => this.showMessage(title, text)
@@ -1466,6 +1712,7 @@ class PlayerApp {
       this.nudgeSubtitle(d === 0 ? -this.subs.delay : d);
     }));
     el.subEncoding.addEventListener('change', () => { if (this.subs.file) this.openSubtitle(this.subs.file); });
+    this.bindSubtitleStyle();
 
     document.querySelectorAll('[data-filter],[data-flag]').forEach((b) => click(b, () => {
       const { filter, flag } = b.dataset;
@@ -1534,6 +1781,53 @@ class PlayerApp {
 
     document.addEventListener('keydown', (e) => this.handleKey(e));
     for (const ev of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(ev, () => this.renderIcons());
+  }
+
+  bindSubtitleStyle() {
+    const change = (patch) => { this.subs.setStyle(patch); this.renderSubtitleStyle(); };
+    document.querySelectorAll('[data-sub]').forEach((input) => {
+      const key = input.dataset.sub;
+      input.addEventListener(input.tagName === 'SELECT' ? 'change' : 'input', () => {
+        let value = input.value;
+        if (input.type === 'range') value = Number(value) / Number(input.dataset.div || 1);
+        change({ [key]: value });
+      });
+    });
+    this.el.subFontCustom.addEventListener('change', () => {
+      change({ font: this.el.subFontCustom.value.replace(/[,{}\\"]/g, '').trim() });
+    });
+    document.querySelectorAll('[data-sub-clear]').forEach((b) => b.addEventListener('click', () => change({ [b.dataset.subClear]: '' })));
+    this.el.subStyleReset.addEventListener('click', () => change({ ...CONFIG.SUB_STYLE }));
+    this.renderSubtitleStyle();
+  }
+
+  renderSubtitleStyle() {
+    const s = this.subs.style;
+    const pct = (n) => `${Math.round(n * 100)}%`;
+    const labels = {
+      scale: pct,
+      opacity: pct,
+      x: (n) => n ? `${n < 0 ? '左' : '右'} ${pct(Math.abs(n))}` : '原位',
+      y: (n) => n ? `${n < 0 ? '上' : '下'} ${pct(Math.abs(n))}` : '原位',
+      outline: (n) => n < 0 ? '原样' : String(n),
+      shadow: (n) => n < 0 ? '原样' : String(n)
+    };
+    document.querySelectorAll('[data-sub]').forEach((input) => {
+      const key = input.dataset.sub;
+      if (input.type === 'range') {
+        input.value = s[key] * Number(input.dataset.div || 1);
+        input.nextElementSibling.textContent = labels[key](s[key]);
+      } else if (input.type === 'color') {
+        input.value = s[key] || (key === 'color' ? '#ffffff' : '#000000');
+      } else if (key === 'font') {
+        const known = [...input.options].some((o) => o.value === s.font);
+        input.value = known ? s.font : '';
+        this.el.subFontCustom.value = known ? '' : s.font;
+      } else {
+        input.value = s[key];
+      }
+    });
+    document.querySelectorAll('[data-sub-clear]').forEach((b) => b.classList.toggle('active', !s[b.dataset.subClear]));
   }
 
   bindDrag(node, { start, move, end }) {
