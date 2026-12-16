@@ -3421,6 +3421,17 @@ async function showTabInDual(id){
   }
   renderWorkspaceTabs();saveWorkspaceTabs();
 }
+// Swap the two panes of a dual tab: each open document moves with its page, scroll and zoom; nothing is re-parsed.
+async function swapTabSides(id){
+  const tab=workspace.tabs.find(item=>item.id===id);if(!tab?.sources.left||!tab.sources.right)return;
+  if(workspace.active!==id)await activateWorkspaceTab(id);
+  holdPaint();
+  const left=capturePane(panes.left),right=capturePane(panes.right);
+  [tab.sources.left,tab.sources.right]=[tab.sources.right,tab.sources.left];
+  if(right)restorePane(panes.left,right);if(left)restorePane(panes.right,left);
+  for(const side of ['left','right'])if(tab.sources[side]&&panes[side].file)tab.sources[side].view=viewOf(panes[side]);
+  renderWorkspaceTabs();saveWorkspaceTabs();releasePaintHold();
+}
 // Duplicate a tab next to itself: same documents, layout, reading colours, page, scroll position and zoom.
 async function duplicateTab(id){
   const source=workspace.tabs.find(item=>item.id===id);if(!source)return;
@@ -3435,7 +3446,7 @@ async function duplicateTab(id){
 function setupTabContextMenu(){
   const menu=document.createElement('div');menu.id='tabContextMenu';menu.className='tab-context-menu';menu.setAttribute('role','menu');menu.setAttribute('aria-label','标签页操作');menu.hidden=true;$('.app').append(menu);
   // Document tabs get the full menu; the home tab only what applies to it (no dual view, nothing to close on itself).
-  const labels=[['dual','双栏显示文档','doc'],['duplicate','复制标签页面','doc'],['close','关闭标签','doc'],['others','关闭其他标签','doc'],['right','关闭右侧标签','doc'],['all','关闭全部标签','home'],['reopen','重新打开已关闭标签','both']];
+  const labels=[['dual','双栏显示文档','doc'],['swap','交换左右两栏','doc'],['duplicate','复制标签页面','doc'],['close','关闭标签','doc'],['others','关闭其他标签','doc'],['right','关闭右侧标签','doc'],['all','关闭全部标签','home'],['reopen','重新打开已关闭标签','both']];
   for(const [action,label,scope] of labels){const button=document.createElement('button');button.setAttribute('role','menuitem');button.dataset.tabCommand=action;button.dataset.scope=scope;button.textContent=label;menu.append(button);}
   let target=null;
   $('#tabList').addEventListener('contextmenu',event=>{
@@ -3446,6 +3457,9 @@ function setupTabContextMenu(){
     menu.querySelector('[data-tab-command="reopen"]').disabled=!workspace.closed.length;
     menu.querySelector('[data-tab-command="all"]').disabled=!workspace.tabs.length;
     menu.querySelector('[data-tab-command="dual"]').disabled=!model||!(model.sources.left||model.sources.right);
+    // Dual view offers swapping sides; single left/right view offers showing the document in both panes.
+    const isDual=!!model&&!!model.sources.left&&!!model.sources.right&&(workspace.active===model.id?appState.layout:model.layout)==='dual';
+    if(!home){menu.querySelector('[data-tab-command="dual"]').hidden=isDual;menu.querySelector('[data-tab-command="swap"]').hidden=!isDual;}
     menu.querySelector('[data-tab-command="duplicate"]').disabled=!model||!(model.sources.left||model.sources.right);
     menu.hidden=false;
     const w=menu.offsetWidth,h=menu.offsetHeight;
@@ -3456,6 +3470,7 @@ function setupTabContextMenu(){
     if(command==='all'){for(const tab of [...workspace.tabs])await closeWorkspaceTab(tab.id);return;}
     if(command==='dual'){await showTabInDual(id);return;}
     if(command==='duplicate'){await duplicateTab(id);return;}
+    if(command==='swap'){await swapTabSides(id);return;}
     if(command==='close'){await closeWorkspaceTab(id);return;}
     const index=workspace.tabs.findIndex(tab=>tab.id===id);if(index<0)return;
     const ids=workspace.tabs.filter((tab,i)=>command==='others'?tab.id!==id:i>index).map(tab=>tab.id);
