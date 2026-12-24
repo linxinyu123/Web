@@ -17,6 +17,44 @@ function imageFilePrefix(value){
   if(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name))name='_'+name;
   return name;
 }
+function planImageFolders(value,total,pdfName,mode){
+  const name=imageFilePrefix(pdfName);
+  const text=String(value||'').trim();
+  if(!text||/^(全部|所有|all)$/i.test(text)){
+    return [{name,pages:parsePdfPageRange(text,total)}];
+  }
+
+  const combined=new Set();
+  const groups=[];
+  const nameCounts=new Map();
+  for(const [index,line] of String(value).split(/\r\n|\n|\r/).entries()){
+    if(!line.trim())continue;
+    let pages;
+    try { pages=parsePdfPageRange(line,total); }
+    catch(error) { throw new Error(`第 ${index+1} 行：${error.message}`); }
+
+    if(mode!=='lines'){
+      for(const page of pages)combined.add(page);
+      continue;
+    }
+
+    const ranges=[];
+    for(const page of pages){
+      const current=ranges.at(-1);
+      if(current && page===current.end+1)current.end=page;
+      else ranges.push({start:page,end:page});
+    }
+    const parts=ranges.map(({start,end})=>start===end?String(start):`${start}-${end}`);
+    const label=parts.join(',');
+    const base=label.length<=60
+      ? `${name}_${label}页`
+      : `${name}_${parts[0]}等_第${index+1}行`;
+    const occurrence=(nameCounts.get(base)||0)+1;
+    nameCounts.set(base,occurrence);
+    groups.push({name:occurrence===1?base:`${base}_${occurrence}`,pages});
+  }
+  return mode==='lines'?groups:[{name,pages:[...combined].sort((a,b)=>a-b)}];
+}
 let imageZipCrcTable;
 function imageZipCrc(bytes){
   if(!imageZipCrcTable){imageZipCrcTable=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?0xEDB88320^(c>>>1):c>>>1;imageZipCrcTable[n]=c>>>0;}}

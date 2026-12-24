@@ -525,3 +525,7 @@ body[data-view=home] .workspace-stage{border-top-right-radius:var(--radius-sm);o
 /* long tab titles fade out at the end, like Chrome, instead of an ellipsis */
 /* only a title that is actually cut off fades: the Chrome tab-title ramp measured from a reference: ~22px, slightly convex, 0 at the text edge (no hard edge); full titles (and 主页) are untouched */
 .workspace-tab>span.is-clipped{text-overflow:clip;-webkit-mask-image:linear-gradient(90deg,#000 calc(100% - 22px),rgba(0,0,0,.82) calc(100% - 15.5px),rgba(0,0,0,.65) calc(100% - 13px),rgba(0,0,0,.4) calc(100% - 7px),rgba(0,0,0,.3) calc(100% - 4.5px),rgba(0,0,0,.15) calc(100% - 2px),transparent);mask-image:linear-gradient(90deg,#000 calc(100% - 22px),rgba(0,0,0,.82) calc(100% - 15.5px),rgba(0,0,0,.65) calc(100% - 13px),rgba(0,0,0,.4) calc(100% - 7px),rgba(0,0,0,.3) calc(100% - 4.5px),rgba(0,0,0,.15) calc(100% - 2px),transparent)}
+.export-folder-preview{overflow-wrap:anywhere;white-space:pre-line;max-height:9em;overflow:auto}
+.export-field textarea{display:block;width:100%;min-height:110px;resize:vertical;padding:10px 13px;font:inherit;font-size:13px;line-height:1.55;border:1.5px solid var(--ui-border);border-radius:var(--radius-md);background:var(--ui-field);color:var(--ui-text)}
+.export-field textarea:focus{border-color:var(--ui-brand);outline:none;box-shadow:none}
+.export-field textarea[aria-invalid=true]{border-color:#c85252}
